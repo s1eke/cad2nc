@@ -1,6 +1,6 @@
 # CAD2NC 安装器
 
-当前发布版本为 CAD2NC 2.7.0，标准产物为 `dist/CAD2NC-Setup-2.7.0-x64.exe`。版本唯一来源为 `Directory.Build.props` 中的 `Version`，安装器、程序集和构建时生成的应用清单均从它派生，构建时检查发布载荷版本一致。发布规则与 tag 自动发布见 [开发与发布检查](../docs/DEVELOPMENT.md)。
+当前构建版本为 CAD2NC 2.8.0，标准产物为 `dist/CAD2NC-Setup-2.8.0-x64.exe`。版本唯一来源为 `Directory.Build.props` 中的 `Version`，安装器、程序集和构建时生成的应用清单均从它派生，构建时检查发布载荷版本一致。发布规则与 tag 自动发布见 [开发与发布检查](../docs/DEVELOPMENT.md)。
 
 安装器使用未修改的 Inno Setup 7.1.0 x64。编译器与内置简体中文语言文件来自官方版本，不包含在 CAD2NC 运行目录中。完整 Inno Setup 许可随 CAD2NC 安装在 `licenses/InnoSetup-LICENSE.txt`。
 

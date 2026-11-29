@@ -8,7 +8,7 @@ function Get-ReleaseSourceFiles {
             Where-Object FullName -NotMatch $excluded
     }
     foreach ($relative in @('.gitignore', '.gitattributes', 'CAD2NC.slnx', 'Directory.Build.props',
-        'global.json', 'NuGet.Config', 'build.ps1', 'README.md', 'LICENSE')) {
+        'global.json', 'NuGet.Config', 'build.ps1', 'README.md', 'CHANGELOG.md', 'LICENSE')) {
         Get-Item -LiteralPath (Join-Path $Root $relative) -Force
     }
 }

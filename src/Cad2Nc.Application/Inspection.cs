@@ -165,6 +165,7 @@ public sealed partial class WorkbenchSession
         "geometry.open_linework" => ("部分边线没有组成轮廓", "可对照原图检查所列图层。需要加工的边线应在 CAD 中闭合后重新导入。"),
         "geometry.ignored" => ("部分图形未用于加工", "对照原 CAD 检查忽略的实体类型，确认它们没有包含需要加工的内容。若有遗漏，请在 CAD 中转换为支持的闭合边线并重新导入。"),
         "geometry.elevation" => ("图纸已投影到平面", "核对原 CAD 的轮廓与投影后的图形一致；程序 Z 深度由当前加工参数决定。"),
+        "geometry.inner_hole" => ("已自动识别内孔", "如需调整，可在轮廓列表修改加工侧。"),
         "layers.encoding" => ("部分图层名称无法识别", "对照原 CAD，通过形状和尺寸核对图层中的加工对象，避免依赖乱码名称选错轮廓。"),
         "reader.unsupported" or "reader.truncated" => ("请核对图纸是否完整", "对照原 CAD，核对形状、数量及关键尺寸，确认没有遗漏加工内容。下方原始读取信息可用于排查。"),
         "reader.reference" or "reader.notice" => ("图纸读取提示", "这是读取器提供的补充信息，可结合原 CAD 核对。"),

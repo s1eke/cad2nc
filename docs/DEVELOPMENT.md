@@ -4,15 +4,7 @@
 
 ## 版本规则
 
-`Directory.Build.props` 中的 `Version` 是唯一版本来源，当前为 `2.7.0`。按语义化版本 `主版本.次版本.修订号` 递增：
-
-| 改动 | 示例 |
-| --- | --- |
-| 兼容的问题修复 | `2.7.0 → 2.7.1` |
-| 兼容的新功能 | `2.7.0 → 2.8.0` |
-| 不兼容的任务、配置格式或主要使用方式变更 | `2.7.0 → 3.0.0` |
-
-圆孔自动内侧加工是兼容的新功能，因此从 `2.6.4` 升为 `2.7.0`。能够读取并迁移旧任务或配置的格式升级，不单独构成必须升主版本的理由。任务和设置的 schema 版本独立于应用版本。
+`Directory.Build.props` 中的 `Version` 是唯一版本来源。需要发新版时，默认只递增最后一位，例如 `2.8.0 → 2.8.1`。前两位仅在项目负责人明确指定时调整。任务和设置的 schema 版本独立于应用版本。
 
 当前发布工具只接受三段非负整数的稳定版本，每段范围为 `0–65534`，不允许多余前导零；暂不支持 `-beta` 等预发布后缀或构建元数据。`AssemblyVersion`、`FileVersion` 和 Windows 应用清单自动派生为 `$(Version).0`；应用清单从模板在构建时生成，不再手动维护版本字段。安装器、CLI 摘要、示例和发布检查均读取同一版本。
 
@@ -22,9 +14,9 @@ Windows 工作流在 push、pull request 和手动触发时运行两个独立作
 
 推送 `v主版本.次版本.修订号` tag 时，两个作业全部通过后，额外的发布作业自动创建 GitHub Release，提供 Windows x64 安装 EXE、对应源码 ZIP 及两份 SHA-256 校验文件。发布作业单独使用 `contents: write` 和 GitHub 自动提供的 `GITHUB_TOKEN`，无需额外配置个人访问令牌；分支 push、pull request 和手动检查不会发布。
 
-tag 必须与 `Directory.Build.props` 中的 `Version` 完全对应，并提供 `docs/RELEASE-版本.md`。当前 `2.7.0` 对应 `v2.7.0`，安装包名为 `CAD2NC-Setup-2.7.0-x64.exe`。发布步骤：
+tag 必须与 `Directory.Build.props` 中的 `Version` 完全对应。[CHANGELOG.md](../CHANGELOG.md) 按版本倒序记录变更，标题格式为 `## 2.8.1`。安装包附带完整更新记录，GitHub Release 使用对应版本的条目。
 
-1. 修改唯一的 `Version`，编写更新说明，更新当前文档和示例；历史版本说明及示例保留原内容。
+1. 修改唯一的 `Version`，在 `CHANGELOG.md` 顶部添加新版本的条目，更新当前示例和需要同步的文档。
 2. 运行 `./build.ps1`、`./scripts/generate_example.ps1 -VerifyOnly`、`./scripts/test_release_workflow.ps1` 和 `./scripts/audit_dependencies.ps1`，确认构建与检查通过。
 3. 提交并推送改动，确认该提交的远端构建与审计通过，再给同一提交创建并推送 tag：
 

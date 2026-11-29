@@ -23,8 +23,16 @@ if ([string]$props.AssemblyVersion -cne '$(Version).0' -or [string]$props.FileVe
     throw 'AssemblyVersion and FileVersion must be derived from Version using $(Version).0.'
 }
 if ($Tag -and $Tag -cne "v$version") { throw "Tag '$Tag' must match the application version: v$version" }
-$notes = Join-Path $root "docs/RELEASE-$version.md"
-if ($Tag -and -not (Test-Path -LiteralPath $notes -PathType Leaf)) { throw "Release notes missing: $notes" }
+$changelogPath = Join-Path $root 'CHANGELOG.md'
+$notes = ''
+if (Test-Path -LiteralPath $changelogPath -PathType Leaf) {
+    $heading = [regex]::Escape($version)
+    $pattern = '(?ms)^##[ \t]+' + $heading + '[ \t]*(?:\r?\n|\z)(?<notes>.*?)(?=^#{1,2}[ \t]+|\z)'
+    $sections = [regex]::Matches([IO.File]::ReadAllText($changelogPath), $pattern)
+    if ($sections.Count -gt 1) { throw "Duplicate version $version in CHANGELOG.md." }
+    if ($sections.Count -eq 1) { $notes = $sections[0].Groups['notes'].Value.Trim() }
+}
+if ($Tag -and -not $notes) { throw "Release notes missing for $version in CHANGELOG.md." }
 
 $assets = [Collections.Generic.List[string]]::new()
 if ($ArtifactsDirectory) {
@@ -48,4 +56,11 @@ if ($ArtifactsDirectory) {
         $assets.Add($path); $assets.Add($sidecar)
     }
 }
-[pscustomobject]@{ Version = $version; WindowsVersion = "$version.0"; Tag = $Tag; NotesPath = $notes; Assets = $assets.ToArray() }
+[pscustomobject]@{
+    Version = $version
+    WindowsVersion = "$version.0"
+    Tag = $Tag
+    ChangelogPath = $changelogPath
+    ReleaseNotes = $notes
+    Assets = $assets.ToArray()
+}

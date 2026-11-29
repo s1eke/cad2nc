@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
+using NetTopologySuite.Geometries.Prepared;
 using NetTopologySuite.Index.Strtree;
 using NetTopologySuite.Operation.Overlay.Snap;
 using NetTopologySuite.Operation.Polygonize;
@@ -70,9 +71,9 @@ public sealed class CadGeometryExtractor
             messages.Add(new("geometry.ignored", "已忽略非加工实体：" + string.Join("，", flattener.Ignored.OrderByDescending(p => p.Value).Take(8).Select(p => $"{p.Key} × {p.Value}")),
                 RequiresConfirmation: true, Count: flattener.Ignored.Values.Sum()));
         var polygons = Polygonize(lines, messages, cancellationToken);
-        var contours = MarkSheetFrames(polygons, cancellationToken);
+        var contours = ClassifyContours(polygons, cancellationToken);
         foreach (var contour in contours.Where(c => c.DefaultCutSide == CutSide.Inside))
-            messages.Add(new("geometry.circular_hole", "已识别为零件内部圆孔，默认设为内侧加工，可手动修改。",
+            messages.Add(new("geometry.inner_hole", "已识别为零件内孔，默认设为内侧加工，可手动修改。",
                 DiagnosticSeverity.Information, contour.Id));
         for (var i = 0; i < polygons.Count; i++)
             if (polygons[i].MergedCount > 0)
@@ -85,7 +86,7 @@ public sealed class CadGeometryExtractor
         return new(new(sourcePath, sourceHash, contours, messages.ToImmutableArray(), unitCode == 0));
     }
 
-    internal sealed record RingRecord(string Layer, Polygon Polygon, string[] Types, int MergedCount = 0, bool IsCircle = false);
+    internal sealed record RingRecord(string Layer, Polygon Polygon, string[] Types, int MergedCount = 0);
 
     private List<RingRecord> Polygonize(List<CadLineRecord> records, List<Diagnostic> diagnostics, CancellationToken token)
     {
@@ -112,16 +113,6 @@ public sealed class CadGeometryExtractor
                 if (issues > 0)
                     diagnostics.Add(new("geometry.open_linework", $"图层「{layer}」有 {issues} 段 open or invalid linework，未生成轮廓。", RequiresConfirmation: true, Count: issues));
                 var types = sourceLines.Select(r => r.EntityType).Distinct().Order(StringComparer.Ordinal).ToArray();
-                // Layer-level entity types are shared by every ring on that layer.
-                // Match the actual source circle boundary before assigning a hole default.
-                var circles = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var source in sourceLines.Where(r => r.IsCircle))
-                {
-                    token.ThrowIfCancellationRequested();
-                    var circle = factory.CreatePolygon(source.Line.Coordinates);
-                    circle.Normalize();
-                    circles.Add(Convert.ToHexString(circle.AsBinary()));
-                }
                 foreach (var face in faces.Cast<Polygon>())
                 {
                     AddRing((LinearRing)face.ExteriorRing);
@@ -143,7 +134,7 @@ public sealed class CadGeometryExtractor
                     if (result.Count >= options.Limits.MaxClosedContours) throw new CadImportException("Drawing exceeds the closed contours resource limit.");
                     seenRings.Add(key, layer);
                     if (!Orientation.IsCCW(polygon.ExteriorRing.Coordinates)) polygon = (Polygon)polygon.Reverse();
-                    result.Add(new(layer, polygon, types, IsCircle: circles.Contains(key)));
+                    result.Add(new(layer, polygon, types));
                 }
             }
             catch (OperationCanceledException) { throw; }
@@ -191,8 +182,7 @@ public sealed class CadGeometryExtractor
                 result[duplicateIndex] = previous with
                 {
                     MergedCount = previous.MergedCount + record.MergedCount + 1,
-                    Types = previous.Types.Concat(record.Types).Distinct().Order(StringComparer.Ordinal).ToArray(),
-                    IsCircle = previous.IsCircle || record.IsCircle
+                    Types = previous.Types.Concat(record.Types).Distinct().Order(StringComparer.Ordinal).ToArray()
                 };
                 break;
             }
@@ -289,7 +279,7 @@ public sealed class CadGeometryExtractor
         return degree.Values.Count(d => d > 2);
     }
 
-    private ImmutableArray<Contour> MarkSheetFrames(List<RingRecord> records, CancellationToken token)
+    private ImmutableArray<Contour> ClassifyContours(List<RingRecord> records, CancellationToken token)
     {
         var polygons = records.Select(r => r.Polygon).ToArray();
         var probes = polygons.Select(p => p.InteriorPoint).ToArray();
@@ -310,18 +300,34 @@ public sealed class CadGeometryExtractor
                 contour = new(contour.Id, contour.Layer, contour.Geometry, true, contour.SourceEntityTypes);
             result.Add(contour);
         }
+        var prepared = polygons.Select(PreparedGeometryFactory.Prepare).ToArray();
         for (var i = 0; i < records.Count; i++)
         {
             token.ThrowIfCancellationRequested();
-            if (!records[i].IsCircle || result[i].IsOuterCandidate) continue;
+            if (result[i].IsOuterCandidate) continue;
             var polygon = polygons[i];
-            var candidates = polygonTree.Query(polygon.EnvelopeInternal).Where(j => j != i).ToArray();
-            var hosts = candidates.Where(j => !result[j].IsOuterCandidate && polygons[j].Area > polygon.Area &&
-                polygons[j].Covers(polygon)).Take(2).ToArray();
-            // A circle directly on stock can be a round part. Deeper nesting or
-            // contained boundaries are ambiguous, so retain the manual workflow.
-            if (hosts.Length != 1 || !polygons[hosts[0]].Boundary.Disjoint(polygon.Boundary) ||
-                candidates.Any(j => polygon.Covers(polygons[j]))) continue;
+            var hasPart = false;
+            foreach (var j in polygonTree.Query(polygon.EnvelopeInternal))
+            {
+                token.ThrowIfCancellationRequested();
+                if (j == i) continue;
+                if (prepared[j].ContainsProperly(polygon))
+                {
+                    if (result[j].IsOuterCandidate) continue;
+                    if (!hasPart)
+                    {
+                        hasPart = true;
+                        continue;
+                    }
+                }
+                else if (!prepared[j].Intersects(polygon)) continue;
+
+                // Touching or overlapping boundaries and deeper nesting leave
+                // the intended machining side ambiguous.
+                hasPart = false;
+                break;
+            }
+            if (!hasPart) continue;
             var contour = result[i];
             result[i] = new(contour.Id, contour.Layer, polygon, contour.IsOuterCandidate, contour.SourceEntityTypes, CutSide.Inside);
         }

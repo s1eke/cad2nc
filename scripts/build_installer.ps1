@@ -22,7 +22,7 @@ $compiler = if ($InnoSetupCompiler) { [IO.Path]::GetFullPath($InnoSetupCompiler,
 & (Join-Path $PSScriptRoot 'prepare_inno.ps1') -VerifyOnly -CompilerPath $compiler
 if (-not $Version) { $Version = ([xml](Get-Content -LiteralPath (Join-Path $projectRoot 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version }
 if ($Version -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') { throw "Installer version must be numeric: $Version" }
-foreach ($required in @('CAD2NC.exe','CAD2NC.dll','CAD2NC.pri','CAD2NC.runtimeconfig.json','Assets/CAD2NC.ico','LICENSE','使用说明.md','安装说明.md','INSTALL.md','THIRD_PARTY_NOTICES.md','licenses/InnoSetup-LICENSE.txt')) {
+foreach ($required in @('CAD2NC.exe','CAD2NC.dll','CAD2NC.pri','CAD2NC.runtimeconfig.json','Assets/CAD2NC.ico','LICENSE','CHANGELOG.md','使用说明.md','安装说明.md','INSTALL.md','THIRD_PARTY_NOTICES.md','licenses/InnoSetup-LICENSE.txt')) {
     if (-not (Test-Path -LiteralPath (Join-Path $publish $required) -PathType Leaf)) { throw "Incomplete published payload: $required" }
 }
 $payloadVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $publish 'CAD2NC.dll')).ProductVersion.Split('+')[0]

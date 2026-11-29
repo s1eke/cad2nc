@@ -239,6 +239,22 @@ public sealed class LncCoreTests
     }
 
     [Fact]
+    public void RampCanRoundBackToTheEntryPointAfterTravellingNearlyOneLap()
+    {
+        Point2[] ring = [new(0, 0), new(20, 0), new(20.05, 20), new(.05, 20)];
+        var config = Lnc();
+        var playback = NcPlaybackParser.ParseGenerated(NcGenerator.Generate(ExactRoute(ring, config)), config);
+        var ramp = playback.Motions.Where(m => m.Kind == NcMotionKind.Linear && m.FeedRate == 3000).ToArray();
+        var finish = playback.Motions.Where(m => m.Kind == NcMotionKind.Linear && m.FeedRate == 10000).ToArray();
+
+        Assert.Equal(4, ramp.Length);
+        Assert.Equal(new NcPosition(0, 0, -.1), ramp[^1].End);
+        Assert.Equal(4, finish.Length);
+        Assert.Equal(ramp[^1].End, finish[0].Start);
+        Assert.Equal(finish[0].Start, finish[^1].End);
+    }
+
+    [Fact]
     public void RampLengthDoesNotDependOnFirstSegmentOrPolylineDensity()
     {
         var open = Enumerable.Range(0, 100).Select(x => new Point2(x, 0))

@@ -301,6 +301,21 @@ public sealed class PlannerTests
         Assert.Contains("窄小特征", error.Message);
     }
 
+    [Theory]
+    [InlineData(172.012, 211.345)]
+    [InlineData(600000, 62000)]
+    public void RotatedRectangularHoleDoesNotJoinCornerRemnantsIntoOneFeature(double x, double y)
+    {
+        var diagonal = Math.Sqrt(.5);
+        var hole = new Contour("HOLE", "CUT", Polygon((x, y), (x + 30 * diagonal, y + 30 * diagonal),
+            (x + 12 * diagonal, y + 48 * diagonal), (x - 18 * diagonal, y + 18 * diagonal)));
+        var document = Document(Rectangle("HOST", x - 50, y - 50, 100, 100), hole);
+        var plan = ToolpathPlanner.Generate(Request(document, null,
+            ("HOST", false, CutSide.Outside), ("HOLE", true, CutSide.Inside)));
+
+        Assert.Equal("HOLE", Assert.Single(plan.Toolpaths).ContourId);
+    }
+
     [Fact]
     public void SealedRecessCannotBeHiddenAsAnInteriorRing()
     {

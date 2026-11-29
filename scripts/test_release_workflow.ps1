@@ -43,11 +43,13 @@ function New-FakeProject {
     $script:caseNumber++
     $root = Join-Path $testRoot "case-$($script:caseNumber)"
     $artifacts = Join-Path $root 'artifacts'
-    [void][IO.Directory]::CreateDirectory((Join-Path $root 'docs'))
     [void][IO.Directory]::CreateDirectory($artifacts)
     Write-FakeProps $root
-    $notes = Join-Path $root 'docs/RELEASE-2.7.0.md'
-    [IO.File]::WriteAllText($notes, "# Test release`n`nOffline fixture only.`n", $utf8)
+    $changelog = Join-Path $root 'CHANGELOG.md'
+    $notes = @('- 当前版本变更。', '', '### 检查', '本地测试。') -join "`r`n"
+    $history = @('# 更新记录', '', '## 2.7.1', 'Later release.', '', '## 2.7.0', '', $notes,
+        '', '## 2.6.4', 'Previous release.', '') -join "`r`n"
+    [IO.File]::WriteAllText($changelog, $history, $utf8)
     $installer = Join-Path $artifacts 'CAD2NC-Setup-2.7.0-x64.exe'
     $source = Join-Path $artifacts 'CAD2NC-source.zip'
     # Metadata validation checks byte integrity; these are intentionally tiny
@@ -59,6 +61,7 @@ function New-FakeProject {
     return [pscustomobject]@{
         Root = $root
         Artifacts = $artifacts
+        Changelog = $changelog
         Notes = $notes
         Installer = $installer
         Source = $source
@@ -71,6 +74,7 @@ function Reset-Gh([string]$ReleaseState = 'missing', [string]$FailOperation = ''
         ReleaseState = $ReleaseState
         FailOperation = $FailOperation
         Calls = [Collections.Generic.List[object]]::new()
+        CreatedNotes = ''
         Published = $false
         RemoteCommit = $RemoteCommit
         ChangedCommit = $ChangedCommit
@@ -114,7 +118,12 @@ function gh {
             if ($ghState.ReleaseState -eq 'missing') { return }
             @{ isDraft = ($ghState.ReleaseState -eq 'draft'); url = 'https://example.invalid/test/releases/v2.7.0' } | ConvertTo-Json -Compress
         }
-        'create' { $ghState.ReleaseState = 'draft' }
+        'create' {
+            $index = [Array]::IndexOf($arguments, '--notes-file')
+            if ($index -lt 0) { throw 'Draft creation must pass the release notes file.' }
+            $ghState.CreatedNotes = [IO.File]::ReadAllText($arguments[$index + 1])
+            $ghState.ReleaseState = 'draft'
+        }
         'upload' {
             if ($ghState.ReleaseState -ne 'draft') { throw 'Assets must only be uploaded to a draft.' }
         }
@@ -151,7 +160,8 @@ try {
     $release = & $metadataScript -Tag 'v2.7.0' -ArtifactsDirectory 'artifacts' -ProjectRoot $fixture.Root
     Assert-Check ($release.Version -ceq '2.7.0' -and $release.Tag -ceq 'v2.7.0') 'Matching tag returns the application version'
     Assert-Check ($release.WindowsVersion -ceq '2.7.0.0') 'Windows version is derived from the single application version'
-    Assert-Check ($release.NotesPath -ceq $fixture.Notes) 'Versioned notes are resolved from the chosen project root'
+    Assert-Check ($release.ChangelogPath -ceq $fixture.Changelog) 'The changelog is resolved from the chosen project root'
+    Assert-Check ($release.ReleaseNotes -ceq $fixture.Notes) 'Release notes include only the requested section, including its subheadings'
     Assert-Check ($release.Assets.Count -eq 4) 'Both downloads and their checksum files are required'
     foreach ($asset in $fixture.Assets) {
         Assert-Check ($release.Assets -ccontains $asset) "Resolved release assets contain $([IO.Path]::GetFileName($asset))"
@@ -184,10 +194,17 @@ try {
     }
 
     $invalid = New-FakeProject
-    Remove-Item -LiteralPath $invalid.Notes
+    Remove-Item -LiteralPath $invalid.Changelog
     Assert-Throws { & $metadataScript -Tag 'v2.7.0' -ProjectRoot $invalid.Root } 'Tagged builds require their release notes' 'notes missing'
     $untagged = & $metadataScript -ProjectRoot $invalid.Root
     Assert-Check ($untagged.Version -eq '2.7.0' -and $untagged.Assets.Count -eq 0) 'Ordinary CI can validate versions before release notes or downloads exist'
+    [IO.File]::WriteAllText($invalid.Changelog, "## 2.7.1`nA different version.`n", $utf8)
+    Assert-Throws { & $metadataScript -Tag 'v2.7.0' -ProjectRoot $invalid.Root } 'A different version does not supply release notes' 'notes missing'
+    [IO.File]::WriteAllText($invalid.Changelog, "## 2.7.0`n`n## 2.6.4`nOlder release.`n", $utf8)
+    Assert-Throws { & $metadataScript -Tag 'v2.7.0' -ProjectRoot $invalid.Root } 'Tagged builds reject empty release notes' 'notes missing'
+    $invalid = New-FakeProject
+    [IO.File]::AppendAllText($invalid.Changelog, "`n## 2.7.0`nDuplicate release.`n", $utf8)
+    Assert-Throws { & $metadataScript -Tag 'v2.7.0' -ProjectRoot $invalid.Root } 'Tagged builds reject duplicate changelog sections' 'duplicate version'
 
     for ($assetIndex = 0; $assetIndex -lt 4; $assetIndex++) {
         $invalid = New-FakeProject
@@ -217,7 +234,8 @@ try {
     $create = ($script:ghState.Calls | Where-Object Operation -EQ 'create').Arguments
     Assert-Check ($create -contains '--draft' -and $create -contains '--verify-tag') 'Creating a release requires an existing tag and begins as a draft'
     $notesIndex = [Array]::IndexOf($create, '--notes-file')
-    Assert-Check ($notesIndex -ge 0 -and $create[$notesIndex + 1] -ceq $fixture.Notes) 'The release uses its versioned notes file'
+    Assert-Check ($script:ghState.CreatedNotes -ceq ($fixture.Notes + [char]10)) 'Draft creation uses only the matching changelog section'
+    Assert-Check ($notesIndex -ge 0 -and -not (Test-Path -LiteralPath $create[$notesIndex + 1])) 'Temporary release notes are removed after use'
     $upload = ($script:ghState.Calls | Where-Object Operation -EQ 'upload').Arguments
     Assert-Check ($upload -contains '--clobber') 'Interrupted draft uploads can replace incomplete assets'
     foreach ($asset in $fixture.Assets) {

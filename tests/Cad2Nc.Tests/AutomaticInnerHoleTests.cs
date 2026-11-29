@@ -8,11 +8,11 @@ using DwgDocument = ACadSharp.CadDocument;
 
 namespace Cad2Nc.Tests;
 
-public sealed class AutomaticCircularHoleTests : IDisposable
+public sealed class AutomaticInnerHoleTests : IDisposable
 {
-    private readonly string directory = Path.Combine(Path.GetTempPath(), "cad2nc-circular-holes-" + Guid.NewGuid().ToString("N"));
+    private readonly string directory = Path.Combine(Path.GetTempPath(), "cad2nc-inner-holes-" + Guid.NewGuid().ToString("N"));
 
-    public AutomaticCircularHoleTests() => Directory.CreateDirectory(directory);
+    public AutomaticInnerHoleTests() => Directory.CreateDirectory(directory);
     public void Dispose() => Directory.Delete(directory, true);
 
     private static LwPolyline Polygon(params (double X, double Y)[] points)
@@ -49,7 +49,7 @@ public sealed class AutomaticCircularHoleTests : IDisposable
 
     private string WriteDrawing(DwgDocument drawing)
     {
-        var path = Path.Combine(directory, "内部圆孔.dxf");
+        var path = Path.Combine(directory, "内孔.dxf");
         using var writer = new DxfWriter(path, drawing, false);
         writer.Write();
         return path;
@@ -88,34 +88,66 @@ public sealed class AutomaticCircularHoleTests : IDisposable
     }
 
     [Fact]
-    public void OtherShapesOnTheSameLayerAsACircleKeepOutsideDefaults()
+    public void ClosedOpeningsAreRecognizedRegardlessOfEntityType()
     {
         var drawing = Drawing();
         drawing.Entities.Add(new Circle { Center = new(250, 400, 0), Radius = 50 });
         drawing.Entities.Add(Rectangle(450, 350, 100, 100));
-        // Even a circular-looking polyline is not evidence of a source CIRCLE.
         drawing.Entities.Add(Polygon(Enumerable.Range(0, 64).Select(index =>
             (700 + 50 * Math.Cos(index * Math.Tau / 64), 400 + 50 * Math.Sin(index * Math.Tau / 64))).ToArray()));
         var document = Extract(drawing);
 
         Assert.Single(document.Contours.Select(contour => contour.Layer).Distinct());
         Assert.Equal(CutSide.Inside, document.DefaultSelection[At(document, 200, 350).Id].Side);
-        Assert.Equal(CutSide.Outside, document.DefaultSelection[At(document, 450, 350).Id].Side);
-        Assert.Equal(CutSide.Outside, document.DefaultSelection[At(document, 650, 350).Id].Side);
+        Assert.Equal(CutSide.Inside, document.DefaultSelection[At(document, 450, 350).Id].Side);
+        Assert.Equal(CutSide.Inside, document.DefaultSelection[At(document, 650, 350).Id].Side);
+    }
+
+    [Fact]
+    public async Task FreshImportGeneratesArchedAndRotatedRectangularHoles()
+    {
+        var drawing = Drawing();
+        var arch = Rectangle(150, 500, 80, 150);
+        arch.Vertices[2].Bulge = 1;
+        drawing.Entities.Add(arch);
+        var diagonal = Math.Sqrt(.5);
+        double x = 172.012, y = 211.345;
+        drawing.Entities.Add(Polygon((x, y), (x + 30 * diagonal, y + 30 * diagonal),
+            (x + 12 * diagonal, y + 48 * diagonal), (x - 18 * diagonal, y + 18 * diagonal)));
+        using var session = new WorkbenchSession(new UserStore(Path.Combine(directory, "settings")));
+        await session.LoadCadAsync(WriteDrawing(drawing));
+
+        var document = session.Document!;
+        var holes = new[] { At(document, 150, 500), At(document, x - 18 * diagonal, y) };
+        Assert.All(holes, hole =>
+        {
+            Assert.Equal(new ContourSelection(true, CutSide.Inside), session.CurrentSelection[hole.Id]);
+            Assert.Contains(document.Diagnostics, item => item.Code == "geometry.inner_hole" && item.ContourId == hole.Id);
+        });
+
+        await session.GenerateAsync();
+
+        Assert.True(session.CanExport);
+        Assert.Equal(3, session.Plan!.Toolpaths.Length);
+        Assert.Equal(holes.Select(hole => hole.Id).Order(), session.Plan.Toolpaths
+            .Where(path => path.OffsetDistance < 0).Select(path => path.ContourId).Order());
+        Assert.NotNull(session.Playback.Program);
     }
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void RoundPartsDirectlyOnStockOrWithoutAHostRemainOutside(bool sheet)
+    public void PartsDirectlyOnStockOrWithoutAHostRemainOutside(bool sheet)
     {
         var drawing = Drawing(sheet: sheet, part: false);
         drawing.Entities.Add(new Circle { Center = new(250, 400, 0), Radius = 50 });
+        drawing.Entities.Add(Rectangle(400, 500, 30, 60));
         var document = Extract(drawing);
         var roundPart = At(document, 200, 350);
 
         Assert.True(document.DefaultSelection[roundPart.Id].Included);
         Assert.Equal(CutSide.Outside, document.DefaultSelection[roundPart.Id].Side);
+        Assert.Equal(CutSide.Outside, document.DefaultSelection[At(document, 400, 500).Id].Side);
     }
 
     [Fact]
@@ -129,16 +161,19 @@ public sealed class AutomaticCircularHoleTests : IDisposable
         Assert.Equal(CutSide.Outside, document.DefaultSelection[At(document, 550, 750).Id].Side);
     }
 
-    [Fact]
-    public void CircleTouchingItsPartBoundaryOnAnotherLayerIsNotAutomaticallyAHole()
+    [Theory]
+    [InlineData(151, CutSide.Inside)]
+    [InlineData(150, CutSide.Outside)]
+    [InlineData(149, CutSide.Outside)]
+    public void CrossLayerHoleRequiresFullSeparationFromItsPartBoundary(double centerX, CutSide expected)
     {
         var drawing = Drawing();
         var holeLayer = new Layer("HOLE");
         drawing.Layers.Add(holeLayer);
-        drawing.Entities.Add(new Circle { Center = new(150, 400, 0), Radius = 50, Layer = holeLayer });
+        drawing.Entities.Add(new Circle { Center = new(centerX, 400, 0), Radius = 50, Layer = holeLayer });
         var document = Extract(drawing);
 
-        Assert.Equal(CutSide.Outside, document.DefaultSelection[At(document, 100, 350).Id].Side);
+        Assert.Equal(expected, document.DefaultSelection[At(document, centerX - 50, 350).Id].Side);
     }
 
     [Theory]
@@ -172,10 +207,10 @@ public sealed class AutomaticCircularHoleTests : IDisposable
     }
 
     [Theory]
-    [InlineData(3, 3, CutSide.Inside)]
-    [InlineData(-3, 3, CutSide.Inside)]
-    [InlineData(3, 2, CutSide.Outside)]
-    public void BlockTransformsRecognizeUniformAndMirroredCirclesButNotEllipses(double xScale, double yScale, CutSide expected)
+    [InlineData(3, 3)]
+    [InlineData(-3, 3)]
+    [InlineData(3, 2)]
+    public void BlockTransformsCanCreateCircularOrEllipticalHoles(double xScale, double yScale)
     {
         var drawing = Drawing();
         var block = new BlockRecord("ROUND_HOLE");
@@ -188,7 +223,7 @@ public sealed class AutomaticCircularHoleTests : IDisposable
         var document = Extract(drawing);
         var transformed = Assert.Single(document.Contours, contour => !contour.IsOuterCandidate && contour.Area < 100_000);
 
-        Assert.Equal(expected, document.DefaultSelection[transformed.Id].Side);
+        Assert.Equal(CutSide.Inside, document.DefaultSelection[transformed.Id].Side);
     }
 
     [Fact]

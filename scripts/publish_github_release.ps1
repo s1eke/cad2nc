@@ -32,8 +32,13 @@ if (-not [string]::IsNullOrWhiteSpace(($existing | Out-String))) {
     }
 }
 else {
-    & gh release create $Tag --repo $Repository --draft --verify-tag --title "CAD2NC $($release.Version)" --notes-file $release.NotesPath
-    if ($LASTEXITCODE -ne 0) { throw 'Creating the draft release failed.' }
+    $notesFile = [IO.Path]::GetTempFileName()
+    try {
+        [IO.File]::WriteAllText($notesFile, $release.ReleaseNotes + [char]10)
+        & gh release create $Tag --repo $Repository --draft --verify-tag --title "CAD2NC $($release.Version)" --notes-file $notesFile
+        if ($LASTEXITCODE -ne 0) { throw 'Creating the draft release failed.' }
+    }
+    finally { Remove-Item -LiteralPath $notesFile }
 }
 
 # Only drafts are changed. A failed upload leaves a resumable draft, never a

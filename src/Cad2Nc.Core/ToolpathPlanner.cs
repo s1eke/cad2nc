@@ -587,14 +587,17 @@ public static class ToolpathPlanner
         var areaTolerance = Math.Max(1e-6, radius * radius * 2e-4);
         foreach (var component in Polygons(difference))
         {
-            // Ignore polygonal arc slivers smaller than half an output coordinate quantum.
-            if (component.Area <= areaTolerance ||
-                BufferOp.Buffer(component, -AxisResolution / 2, new BufferParameters(16)).IsEmpty)
-                continue;
-            var bounds = component.EnvelopeInternal;
-            if (component.Area > radius * radius * 0.25 ||
-                Math.Max(bounds.Width, bounds.Height) > radius * 2 + AxisResolution)
-                return true;
+            if (component.Area <= areaTolerance) continue;
+            // Sub-resolution slivers can connect separate corner remnants.
+            // Measure the surviving regions individually after removing those connections.
+            var significantRegions = BufferOp.Buffer(component, -AxisResolution / 2, new BufferParameters(16));
+            foreach (var region in Polygons(significantRegions))
+            {
+                var bounds = region.EnvelopeInternal;
+                if (region.Area > radius * radius * 0.25 ||
+                    Math.Max(bounds.Width, bounds.Height) > radius * 2 + AxisResolution)
+                    return true;
+            }
         }
         return false;
     }

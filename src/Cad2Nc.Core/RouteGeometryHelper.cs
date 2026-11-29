@@ -130,7 +130,8 @@ internal static class RouteGeometryHelper
                     : Quantize(new Point2(a.X + (b.X - a.X) * fraction,
                         a.Y + (b.Y - a.Y) * fraction));
                 position = new(point, (index + 1) % quantized.SegmentLengths.Length);
-                hasEffectiveMovement |= point != quantized.Points[0];
+                // An almost complete lap can round back to the entry point.
+                hasEffectiveMovement |= index > 0 || point != quantized.Points[0];
                 return true;
             }
             remaining -= length;
