@@ -1,0 +1,1458 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Cad2Nc.App.Controls">
+
+    <!-- =================================================================== -->
+    <!-- CAD2NC Endfield Typography Hierarchy                                -->
+    <!-- =================================================================== -->
+
+    <Style x:Key="EfWordmarkStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontDisplay}" />
+        <Setter Property="FontSize" Value="17" />
+        <Setter Property="FontWeight" Value="ExtraBold" />
+        <Setter Property="CharacterSpacing" Value="120" />
+        <Setter Property="LineHeight" Value="17" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <Style x:Key="EfPageTitleStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="26" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="CharacterSpacing" Value="0" />
+        <Setter Property="LineHeight" Value="33" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="Foreground" Value="{ThemeResource EfInkBrush}" />
+    </Style>
+
+    <Style x:Key="EfSectionHeadingStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="16" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="LineHeight" Value="22" />
+        <Setter Property="Foreground" Value="{ThemeResource EfInkBrush}" />
+    </Style>
+
+    <Style x:Key="EfPanelHeadingStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="13.5" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="LineHeight" Value="18" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Foreground" Value="{ThemeResource EfInkBrush}" />
+    </Style>
+
+    <Style x:Key="EfEyebrowStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontDisplay}" />
+        <Setter Property="FontSize" Value="10" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="CharacterSpacing" Value="140" />
+        <Setter Property="LineHeight" Value="12" />
+        <Setter Property="Foreground" Value="{ThemeResource EfInk2Brush}" />
+    </Style>
+
+    <Style x:Key="EfUiLabelStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="LineHeight" Value="18" />
+        <Setter Property="Foreground" Value="{ThemeResource EfInkBrush}" />
+    </Style>
+
+    <Style x:Key="EfFieldDataStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+        <Setter Property="LineHeight" Value="17" />
+        <Setter Property="Foreground" Value="{ThemeResource EfInkBrush}" />
+    </Style>
+
+    <Style x:Key="EfBodyStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontBody}" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="LineHeight" Value="24" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="Foreground" Value="{ThemeResource EfInkBrush}" />
+    </Style>
+
+    <Style x:Key="EfMicroMetaStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="10.5" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+        <Setter Property="LineHeight" Value="14" />
+        <Setter Property="Foreground" Value="{ThemeResource EfInk2Brush}" />
+    </Style>
+
+    <Style x:Key="EfCodeStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontMono}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+        <Setter Property="LineHeight" Value="18" />
+    </Style>
+
+    <!-- =================================================================== -->
+    <!-- Legacy Typography & Card Keys (Upgraded to Endfield Grammar)        -->
+    <!-- =================================================================== -->
+
+    <Style x:Key="SectionLabel" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Foreground" Value="{ThemeResource EfInk2Brush}" />
+    </Style>
+
+    <Style x:Key="ContextValueStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        <Setter Property="Foreground" Value="{ThemeResource EfInkBrush}" />
+    </Style>
+
+    <Style x:Key="PanelHeadingStyle" TargetType="TextBlock" BasedOn="{StaticResource EfPanelHeadingStyle}" />
+
+    <Style x:Key="WorkbenchPanelStyle" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource EfPanelBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfRuleBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="0" />
+    </Style>
+
+    <Style x:Key="EfGuideCardStyle" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource EfPanelBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfRuleBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Padding" Value="18" />
+    </Style>
+
+    <Style x:Key="EfSettingsCardStyle" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource EfPanelBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfRuleBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Padding" Value="20" />
+    </Style>
+
+    <Style x:Key="InspectionCard" TargetType="Border" BasedOn="{StaticResource EfSettingsCardStyle}" />
+
+    <!-- Never red for validation warnings, never unreadable yellow on Light paper -->
+    <Style x:Key="InspectionError" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{ThemeResource EfTraceBrush}" />
+    </Style>
+
+    <Style x:Key="InspectionNeutral" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontBody}" />
+        <Setter Property="Foreground" Value="{ThemeResource EfInk2Brush}" />
+    </Style>
+
+    <Style x:Key="InspectionSuccess" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{ThemeResource EfInkBrush}" />
+    </Style>
+
+    <!-- =================================================================== -->
+    <!-- Endfield Chamfered Action Buttons                                   -->
+    <!-- =================================================================== -->
+
+    <!-- Primary CTA: 8px bottom-right chamfer, mechanical wipe hover -->
+    <Style x:Key="EfPrimaryButtonStyle" TargetType="Button">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="MinHeight" Value="34" />
+        <Setter Property="Padding" Value="14,6,20,6" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="{ThemeResource EfPrimaryRestBgBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource EfPrimaryRestFgBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfPrimaryRestBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="FocusVisualMargin" Value="-2" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid x:Name="RootGrid">
+                        <Grid.RenderTransform>
+                            <TranslateTransform x:Name="RootTranslate" Y="0" />
+                        </Grid.RenderTransform>
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Stroke" Value="{ThemeResource EfPrimaryHoverBorderBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource EfPrimaryHoverFgBrush}" />
+                                    </VisualState.Setters>
+                                    <Storyboard>
+                                        <DoubleAnimationUsingKeyFrames Storyboard.TargetName="WipeScale" Storyboard.TargetProperty="ScaleX">
+                                            <SplineDoubleKeyFrame KeyTime="0:0:0.16" Value="1">
+                                                <SplineDoubleKeyFrame.KeySpline>
+                                                    <KeySpline ControlPoint1="0.16,1" ControlPoint2="0.3,1" />
+                                                </SplineDoubleKeyFrame.KeySpline>
+                                            </SplineDoubleKeyFrame>
+                                        </DoubleAnimationUsingKeyFrames>
+                                    </Storyboard>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Stroke" Value="{ThemeResource EfPrimaryHoverBorderBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource EfPrimaryHoverFgBrush}" />
+                                        <Setter Target="RootTranslate.Y" Value="1" />
+                                    </VisualState.Setters>
+                                    <Storyboard>
+                                        <DoubleAnimationUsingKeyFrames Storyboard.TargetName="WipeScale" Storyboard.TargetProperty="ScaleX">
+                                            <DiscreteDoubleKeyFrame KeyTime="0" Value="1" />
+                                        </DoubleAnimationUsingKeyFrames>
+                                    </Storyboard>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootGrid.Opacity" Value="0.38" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+
+                        <controls:ChamferBorder
+                            x:Name="Chrome"
+                            CutSize="8"
+                            Fill="{TemplateBinding Background}"
+                            Stroke="{TemplateBinding BorderBrush}"
+                            StrokeThickness="1"
+                            Padding="0"
+                            HorizontalContentAlignment="Stretch"
+                            VerticalContentAlignment="Stretch"
+                            IsTabStop="False">
+                            <Grid>
+                                <Rectangle
+                                    x:Name="WipeOverlay"
+                                    Fill="{ThemeResource EfPrimaryHoverBgBrush}"
+                                    RenderTransformOrigin="0,0.5"
+                                    IsHitTestVisible="False">
+                                    <Rectangle.RenderTransform>
+                                        <ScaleTransform x:Name="WipeScale" ScaleX="0" />
+                                    </Rectangle.RenderTransform>
+                                </Rectangle>
+                                <ContentPresenter
+                                    x:Name="ContentPresenter"
+                                    Content="{TemplateBinding Content}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    ContentTransitions="{TemplateBinding ContentTransitions}"
+                                    Foreground="{TemplateBinding Foreground}"
+                                    Margin="{TemplateBinding Padding}"
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                    AutomationProperties.AccessibilityView="Raw" />
+                            </Grid>
+                        </controls:ChamferBorder>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Override WinUI AccentButtonStyle so ContentDialog primary actions inherit Endfield chamfered primary -->
+    <Style x:Key="AccentButtonStyle" TargetType="Button" BasedOn="{StaticResource EfPrimaryButtonStyle}" />
+
+    <!-- Secondary Action: 6px bottom-right chamfer, #FFFA00 wipe hover -->
+    <Style x:Key="EfSecondaryButtonStyle" TargetType="Button">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="MinHeight" Value="{StaticResource CompactControlHeight}" />
+        <Setter Property="Padding" Value="11,5,17,5" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="{ThemeResource EfChipBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource EfInkBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfRuleBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="FocusVisualMargin" Value="-2" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid x:Name="RootGrid">
+                        <Grid.RenderTransform>
+                            <TranslateTransform x:Name="RootTranslate" Y="0" />
+                        </Grid.RenderTransform>
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Stroke" Value="{ThemeResource EfInkBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource EfOnSignalBrush}" />
+                                    </VisualState.Setters>
+                                    <Storyboard>
+                                        <DoubleAnimationUsingKeyFrames Storyboard.TargetName="WipeScale" Storyboard.TargetProperty="ScaleX">
+                                            <SplineDoubleKeyFrame KeyTime="0:0:0.16" Value="1">
+                                                <SplineDoubleKeyFrame.KeySpline>
+                                                    <KeySpline ControlPoint1="0.16,1" ControlPoint2="0.3,1" />
+                                                </SplineDoubleKeyFrame.KeySpline>
+                                            </SplineDoubleKeyFrame>
+                                        </DoubleAnimationUsingKeyFrames>
+                                    </Storyboard>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Stroke" Value="{ThemeResource EfInkBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource EfOnSignalBrush}" />
+                                        <Setter Target="RootTranslate.Y" Value="1" />
+                                    </VisualState.Setters>
+                                    <Storyboard>
+                                        <DoubleAnimationUsingKeyFrames Storyboard.TargetName="WipeScale" Storyboard.TargetProperty="ScaleX">
+                                            <DiscreteDoubleKeyFrame KeyTime="0" Value="1" />
+                                        </DoubleAnimationUsingKeyFrames>
+                                    </Storyboard>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootGrid.Opacity" Value="0.38" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+
+                        <controls:ChamferBorder
+                            x:Name="Chrome"
+                            CutSize="6"
+                            Fill="{TemplateBinding Background}"
+                            Stroke="{TemplateBinding BorderBrush}"
+                            StrokeThickness="1"
+                            Padding="0"
+                            HorizontalContentAlignment="Stretch"
+                            VerticalContentAlignment="Stretch"
+                            IsTabStop="False">
+                            <Grid>
+                                <Rectangle
+                                    x:Name="WipeOverlay"
+                                    Fill="{ThemeResource EfSignalBrush}"
+                                    RenderTransformOrigin="0,0.5"
+                                    IsHitTestVisible="False">
+                                    <Rectangle.RenderTransform>
+                                        <ScaleTransform x:Name="WipeScale" ScaleX="0" />
+                                    </Rectangle.RenderTransform>
+                                </Rectangle>
+                                <ContentPresenter
+                                    x:Name="ContentPresenter"
+                                    Content="{TemplateBinding Content}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    ContentTransitions="{TemplateBinding ContentTransitions}"
+                                    Foreground="{TemplateBinding Foreground}"
+                                    Margin="{TemplateBinding Padding}"
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                    AutomationProperties.AccessibilityView="Raw" />
+                            </Grid>
+                        </controls:ChamferBorder>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Destructive Action ONLY (delete / irreversible discard): 8px chamfer, danger wipe -->
+    <Style x:Key="EfDangerButtonStyle" TargetType="Button">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="MinHeight" Value="34" />
+        <Setter Property="Padding" Value="14,6,20,6" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="{ThemeResource EfPanelBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource EfDangerBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfDangerBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="FocusVisualMargin" Value="-2" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid x:Name="RootGrid">
+                        <Grid.RenderTransform>
+                            <TranslateTransform x:Name="RootTranslate" Y="0" />
+                        </Grid.RenderTransform>
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource EfOnDangerBrush}" />
+                                    </VisualState.Setters>
+                                    <Storyboard>
+                                        <DoubleAnimationUsingKeyFrames Storyboard.TargetName="WipeScale" Storyboard.TargetProperty="ScaleX">
+                                            <SplineDoubleKeyFrame KeyTime="0:0:0.16" Value="1">
+                                                <SplineDoubleKeyFrame.KeySpline>
+                                                    <KeySpline ControlPoint1="0.16,1" ControlPoint2="0.3,1" />
+                                                </SplineDoubleKeyFrame.KeySpline>
+                                            </SplineDoubleKeyFrame>
+                                        </DoubleAnimationUsingKeyFrames>
+                                    </Storyboard>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource EfOnDangerBrush}" />
+                                        <Setter Target="RootTranslate.Y" Value="1" />
+                                    </VisualState.Setters>
+                                    <Storyboard>
+                                        <DoubleAnimationUsingKeyFrames Storyboard.TargetName="WipeScale" Storyboard.TargetProperty="ScaleX">
+                                            <DiscreteDoubleKeyFrame KeyTime="0" Value="1" />
+                                        </DoubleAnimationUsingKeyFrames>
+                                    </Storyboard>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootGrid.Opacity" Value="0.38" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+
+                        <controls:ChamferBorder
+                            x:Name="Chrome"
+                            CutSize="8"
+                            Fill="{TemplateBinding Background}"
+                            Stroke="{TemplateBinding BorderBrush}"
+                            StrokeThickness="1"
+                            Padding="0"
+                            HorizontalContentAlignment="Stretch"
+                            VerticalContentAlignment="Stretch"
+                            IsTabStop="False">
+                            <Grid>
+                                <Rectangle
+                                    x:Name="WipeOverlay"
+                                    Fill="{ThemeResource EfDangerBrush}"
+                                    RenderTransformOrigin="0,0.5"
+                                    IsHitTestVisible="False">
+                                    <Rectangle.RenderTransform>
+                                        <ScaleTransform x:Name="WipeScale" ScaleX="0" />
+                                    </Rectangle.RenderTransform>
+                                </Rectangle>
+                                <ContentPresenter
+                                    x:Name="ContentPresenter"
+                                    Content="{TemplateBinding Content}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    ContentTransitions="{TemplateBinding ContentTransitions}"
+                                    Foreground="{TemplateBinding Foreground}"
+                                    Margin="{TemplateBinding Padding}"
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                    AutomationProperties.AccessibilityView="Raw" />
+                            </Grid>
+                        </controls:ChamferBorder>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Diagnostic Alert Badge Button: 6px chamfer, #FFFA00 fill + #161616 bold text -->
+    <Style x:Key="EfDiagnosticBadgeButtonStyle" TargetType="Button">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+        <Setter Property="MinHeight" Value="26" />
+        <Setter Property="Padding" Value="9,2,15,2" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="HorizontalAlignment" Value="Right" />
+        <Setter Property="Background" Value="{ThemeResource EfSignalBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource EfOnSignalBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfInkBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="FocusVisualMargin" Value="-2" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid x:Name="RootGrid">
+                        <Grid.RenderTransform>
+                            <TranslateTransform x:Name="RootTranslate" Y="0" />
+                        </Grid.RenderTransform>
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Fill" Value="{ThemeResource EfInkBrush}" />
+                                        <Setter Target="Chrome.Stroke" Value="{ThemeResource EfInkBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource EfInvertedInkBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Fill" Value="{ThemeResource EfInkBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource EfInvertedInkBrush}" />
+                                        <Setter Target="RootTranslate.Y" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootGrid.Opacity" Value="0.38" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+
+                        <controls:ChamferBorder
+                            x:Name="Chrome"
+                            CutSize="6"
+                            Fill="{TemplateBinding Background}"
+                            Stroke="{TemplateBinding BorderBrush}"
+                            StrokeThickness="1"
+                            Padding="0"
+                            HorizontalContentAlignment="Stretch"
+                            VerticalContentAlignment="Stretch"
+                            IsTabStop="False">
+                            <ContentPresenter
+                                x:Name="ContentPresenter"
+                                Content="{TemplateBinding Content}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}"
+                                Foreground="{TemplateBinding Foreground}"
+                                Margin="{TemplateBinding Padding}"
+                                HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                AutomationProperties.AccessibilityView="Raw" />
+                        </controls:ChamferBorder>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Navigation Toggle Button (<900 DIP CompactNavigation): 6px chamfer, #FFFA00 active block -->
+    <Style x:Key="EfNavToggleButtonStyle" TargetType="ToggleButton">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="MinHeight" Value="{StaticResource CompactControlHeight}" />
+        <Setter Property="Padding" Value="10,4,16,4" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="{ThemeResource EfPanelBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource EfInk2Brush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfRuleBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="FocusVisualMargin" Value="-2" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Grid x:Name="RootGrid">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Fill" Value="{ThemeResource EfChipBrush}" />
+                                        <Setter Target="Chrome.Stroke" Value="{ThemeResource EfInkBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource EfInkBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Fill" Value="{ThemeResource EfSignalBrush}" />
+                                        <Setter Target="Chrome.Stroke" Value="{ThemeResource EfInkBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource EfOnSignalBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootGrid.Opacity" Value="0.38" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Checked">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Fill" Value="{ThemeResource EfSignalBrush}" />
+                                        <Setter Target="Chrome.Stroke" Value="{ThemeResource EfInkBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource EfOnSignalBrush}" />
+                                        <Setter Target="ContentPresenter.FontWeight" Value="Bold" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedPointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Fill" Value="{ThemeResource EfSignalBrush}" />
+                                        <Setter Target="Chrome.Stroke" Value="{ThemeResource EfInkBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource EfOnSignalBrush}" />
+                                        <Setter Target="ContentPresenter.FontWeight" Value="Bold" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedPressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Fill" Value="{ThemeResource EfSignalBrush}" />
+                                        <Setter Target="Chrome.Stroke" Value="{ThemeResource EfInkBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource EfOnSignalBrush}" />
+                                        <Setter Target="ContentPresenter.FontWeight" Value="Bold" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedDisabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Fill" Value="{ThemeResource EfSignalBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource EfOnSignalBrush}" />
+                                        <Setter Target="RootGrid.Opacity" Value="0.4" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Indeterminate" />
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+
+                        <controls:ChamferBorder
+                            x:Name="Chrome"
+                            CutSize="6"
+                            Fill="{TemplateBinding Background}"
+                            Stroke="{TemplateBinding BorderBrush}"
+                            StrokeThickness="1"
+                            Padding="0"
+                            HorizontalContentAlignment="Stretch"
+                            VerticalContentAlignment="Stretch"
+                            IsTabStop="False">
+                            <ContentPresenter
+                                x:Name="ContentPresenter"
+                                Content="{TemplateBinding Content}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}"
+                                Foreground="{TemplateBinding Foreground}"
+                                Margin="{TemplateBinding Padding}"
+                                HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                AutomationProperties.AccessibilityView="Raw" />
+                        </controls:ChamferBorder>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- =================================================================== -->
+    <!-- Workbench Buttons, Toggles, Canvas Chrome & CommandBar Buttons      -->
+    <!-- =================================================================== -->
+
+    <Style x:Key="CompactButtonStyle" TargetType="Button" BasedOn="{StaticResource EfSecondaryButtonStyle}">
+        <Setter Property="MinHeight" Value="{StaticResource CompactControlHeight}" />
+        <Setter Property="Padding" Value="10,4,16,4" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+
+    <Style x:Key="StatusBadgeButtonStyle" TargetType="Button" BasedOn="{StaticResource EfSecondaryButtonStyle}">
+        <Setter Property="MinHeight" Value="26" />
+        <Setter Property="Padding" Value="9,2,15,2" />
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="HorizontalAlignment" Value="Right" />
+    </Style>
+
+    <Style x:Key="CompactIconButtonStyle" TargetType="Button">
+        <Setter Property="MinWidth" Value="{StaticResource CompactIconSize}" />
+        <Setter Property="MinHeight" Value="{StaticResource CompactControlHeight}" />
+        <Setter Property="Padding" Value="6" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{ThemeResource EfInkBrush}" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="FocusVisualMargin" Value="-2" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border
+                        x:Name="Chrome"
+                        Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        CornerRadius="0"
+                        Padding="{TemplateBinding Padding}">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Background" Value="{ThemeResource EfChipBrush}" />
+                                        <Setter Target="Chrome.BorderBrush" Value="{ThemeResource EfInkBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Background" Value="{ThemeResource EfSignalBrush}" />
+                                        <Setter Target="Chrome.BorderBrush" Value="{ThemeResource EfInkBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource EfOnSignalBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Opacity" Value="0.35" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <ContentPresenter
+                            x:Name="ContentPresenter"
+                            Content="{TemplateBinding Content}"
+                            ContentTemplate="{TemplateBinding ContentTemplate}"
+                            Foreground="{TemplateBinding Foreground}"
+                            HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                            AutomationProperties.AccessibilityView="Raw" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Segmented Toggle: orthogonal, Checked = solid Ink fill + inverted text -->
+    <Style x:Key="CompactToggleButtonStyle" TargetType="ToggleButton">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="MinHeight" Value="{StaticResource CompactControlHeight}" />
+        <Setter Property="Padding" Value="8,4" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="{ThemeResource EfPanelBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource EfInk2Brush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfRuleBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="FocusVisualMargin" Value="-2" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Border
+                        x:Name="Chrome"
+                        Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        CornerRadius="0"
+                        Padding="{TemplateBinding Padding}">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Background" Value="{ThemeResource EfChipBrush}" />
+                                        <Setter Target="Chrome.BorderBrush" Value="{ThemeResource EfInkBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource EfInkBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Background" Value="{ThemeResource EfChipHoverBrush}" />
+                                        <Setter Target="Chrome.BorderBrush" Value="{ThemeResource EfInkBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource EfInkBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Opacity" Value="0.38" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Checked">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Background" Value="{ThemeResource EfInkBrush}" />
+                                        <Setter Target="Chrome.BorderBrush" Value="{ThemeResource EfInkBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource EfInvertedInkBrush}" />
+                                        <Setter Target="ContentPresenter.FontWeight" Value="Bold" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedPointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Background" Value="{ThemeResource EfInkBrush}" />
+                                        <Setter Target="Chrome.BorderBrush" Value="{ThemeResource EfInkBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource EfInvertedInkBrush}" />
+                                        <Setter Target="ContentPresenter.FontWeight" Value="Bold" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedPressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Background" Value="{ThemeResource EfInkBrush}" />
+                                        <Setter Target="Chrome.BorderBrush" Value="{ThemeResource EfInkBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource EfInvertedInkBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedDisabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Background" Value="{ThemeResource EfInkBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource EfInvertedInkBrush}" />
+                                        <Setter Target="Chrome.Opacity" Value="0.38" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Indeterminate" />
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <ContentPresenter
+                            x:Name="ContentPresenter"
+                            Content="{TemplateBinding Content}"
+                            ContentTemplate="{TemplateBinding ContentTemplate}"
+                            Foreground="{TemplateBinding Foreground}"
+                            HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                            AutomationProperties.AccessibilityView="Raw" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Optical Carbon Canvas Toolbar Button -->
+    <Style x:Key="CanvasToolbarButtonStyle" TargetType="Button">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="Padding" Value="9,3" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="#FF222428" />
+        <Setter Property="Foreground" Value="{StaticResource EfCanvasPrimaryTextBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource EfCanvasStrokeBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="FocusVisualMargin" Value="-2" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border
+                        x:Name="Chrome"
+                        Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        CornerRadius="0"
+                        Padding="{TemplateBinding Padding}">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Background" Value="#FF2A2D32" />
+                                        <Setter Target="Chrome.BorderBrush" Value="#FFFFFA00" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="#FFFFFA00" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Background" Value="#FFFFFA00" />
+                                        <Setter Target="Chrome.BorderBrush" Value="#FFFFFA00" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="#FF161616" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="Chrome.Opacity" Value="0.35" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <ContentPresenter
+                            x:Name="ContentPresenter"
+                            Content="{TemplateBinding Content}"
+                            ContentTemplate="{TemplateBinding ContentTemplate}"
+                            Foreground="{TemplateBinding Foreground}"
+                            HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                            AutomationProperties.AccessibilityView="Raw" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Optical Carbon Canvas Legend Toggle -->
+    <Style x:Key="CanvasLegendStyle" TargetType="ToggleButton">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="MinHeight" Value="26" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="Padding" Value="7,3" />
+        <Setter Property="Background" Value="#E6161616" />
+        <Setter Property="Foreground" Value="{StaticResource EfCanvasPrimaryTextBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource EfCanvasStrokeBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Border
+                        x:Name="LegendBorder"
+                        Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="0">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal">
+                                    <VisualState.Setters>
+                                        <Setter Target="LegendBorder.Opacity" Value="0.38" />
+                                        <Setter Target="ActiveBar.Opacity" Value="0" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="LegendBorder.Opacity" Value="0.78" />
+                                        <Setter Target="LegendBorder.BorderBrush" Value="#FF9AA0AA" />
+                                        <Setter Target="ActiveBar.Opacity" Value="0" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="LegendBorder.Opacity" Value="0.9" />
+                                        <Setter Target="LegendBorder.Background" Value="#FF2A2D32" />
+                                        <Setter Target="ActiveBar.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="LegendBorder.Opacity" Value="0.25" />
+                                        <Setter Target="ActiveBar.Opacity" Value="0" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Checked">
+                                    <VisualState.Setters>
+                                        <Setter Target="LegendBorder.Opacity" Value="1" />
+                                        <Setter Target="ActiveBar.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedPointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="LegendBorder.Opacity" Value="1" />
+                                        <Setter Target="LegendBorder.BorderBrush" Value="#FFFFFA00" />
+                                        <Setter Target="ActiveBar.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedPressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="LegendBorder.Opacity" Value="1" />
+                                        <Setter Target="LegendBorder.Background" Value="#FF2A2D32" />
+                                        <Setter Target="ActiveBar.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedDisabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="LegendBorder.Opacity" Value="0.25" />
+                                        <Setter Target="ActiveBar.Opacity" Value="0.5" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Indeterminate">
+                                    <VisualState.Setters>
+                                        <Setter Target="LegendBorder.Opacity" Value="0.38" />
+                                        <Setter Target="ActiveBar.Opacity" Value="0" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Grid>
+                            <ContentPresenter
+                                Content="{TemplateBinding Content}"
+                                Foreground="{TemplateBinding Foreground}"
+                                FontSize="{TemplateBinding FontSize}"
+                                FontWeight="{TemplateBinding FontWeight}"
+                                Margin="{TemplateBinding Padding}"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                AutomationProperties.AccessibilityView="Raw" />
+                            <Rectangle
+                                x:Name="ActiveBar"
+                                Height="2"
+                                VerticalAlignment="Bottom"
+                                Fill="{TemplateBinding Foreground}"
+                                IsHitTestVisible="False" />
+                        </Grid>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Bottom ResultStrip Shortcut Tab Button -->
+    <Style x:Key="ResultTabButtonStyle" TargetType="Button">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+        <Setter Property="MinHeight" Value="30" />
+        <Setter Property="Padding" Value="10,4" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{ThemeResource EfInk2Brush}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid x:Name="RootGrid" Background="{TemplateBinding Background}">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootGrid.Background" Value="{ThemeResource EfChipBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource EfInkBrush}" />
+                                        <Setter Target="HoverBar.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootGrid.Background" Value="{ThemeResource EfSignalBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource EfOnSignalBrush}" />
+                                        <Setter Target="HoverBar.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootGrid.Opacity" Value="0.38" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <ContentPresenter
+                            x:Name="ContentPresenter"
+                            Content="{TemplateBinding Content}"
+                            Foreground="{TemplateBinding Foreground}"
+                            Margin="{TemplateBinding Padding}"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            AutomationProperties.AccessibilityView="Raw" />
+                        <Rectangle
+                            x:Name="HoverBar"
+                            Height="2"
+                            VerticalAlignment="Bottom"
+                            Fill="{ThemeResource EfTraceBrush}"
+                            Opacity="0"
+                            IsHitTestVisible="False" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- CommandBar Primary & Secondary Buttons (always inside dark #161616 ShellHeader) -->
+    <!-- Identical Height/MinHeight/Margin ensures OpenCad/Save/Generate/Export match alignment -->
+    <Style x:Key="PrimaryCommandBarButtonStyle" TargetType="AppBarButton" BasedOn="{StaticResource DefaultAppBarButtonStyle}">
+        <Setter Property="Background" Value="{ThemeResource EfSignalBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource EfOnSignalBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfSignalBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="Margin" Value="2,3" />
+        <Setter Property="Height" Value="36" />
+        <Setter Property="MinHeight" Value="36" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <Style x:Key="SecondaryCommandBarButtonStyle" TargetType="AppBarButton" BasedOn="{StaticResource DefaultAppBarButtonStyle}">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{StaticResource EfCommandBarTextBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource EfCommandBarRuleBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Margin" Value="2,3" />
+        <Setter Property="Height" Value="36" />
+        <Setter Property="MinHeight" Value="36" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <!-- =================================================================== -->
+    <!-- Specialized Workbench Controls (Lists, Slider, Tabs, Expanders)     -->
+    <!-- =================================================================== -->
+
+    <!-- Contour ListViewItem: 0 radius, 1px hairline, 4px left EfTraceBrush bar -->
+    <Style x:Key="EfContourListItemStyle" TargetType="ListViewItem">
+        <Setter Property="MinHeight" Value="66" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Margin" Value="0" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfRuleBrush}" />
+        <Setter Property="BorderThickness" Value="0,0,0,1" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Stretch" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListViewItem">
+                    <Border
+                        x:Name="RootBorder"
+                        Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        CornerRadius="0">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootBorder.Background" Value="{ThemeResource EfListHoverBgBrush}" />
+                                        <Setter Target="TraceBar.Opacity" Value="1" />
+                                        <Setter Target="ContentTranslate.X" Value="2" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootBorder.Background" Value="{ThemeResource EfChipBrush}" />
+                                        <Setter Target="TraceBar.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Selected">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootBorder.Background" Value="{ThemeResource EfListSelectedBgBrush}" />
+                                        <Setter Target="TraceBar.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="SelectedUnfocused">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootBorder.Background" Value="{ThemeResource EfListSelectedBgBrush}" />
+                                        <Setter Target="TraceBar.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="PointerOverSelected">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootBorder.Background" Value="{ThemeResource EfChipBrush}" />
+                                        <Setter Target="TraceBar.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="PressedSelected">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootBorder.Background" Value="{ThemeResource EfChipHoverBrush}" />
+                                        <Setter Target="TraceBar.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootBorder.Opacity" Value="0.4" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Grid>
+                            <Rectangle
+                                x:Name="TraceBar"
+                                Width="4"
+                                HorizontalAlignment="Left"
+                                Fill="{ThemeResource EfTraceBrush}"
+                                Opacity="0"
+                                IsHitTestVisible="False" />
+                            <ContentPresenter
+                                x:Name="ContentPresenter"
+                                Margin="8,5,6,5"
+                                Content="{TemplateBinding Content}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}"
+                                ContentTransitions="{TemplateBinding ContentTransitions}"
+                                HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
+                                <ContentPresenter.RenderTransform>
+                                    <TranslateTransform x:Name="ContentTranslate" X="0" />
+                                </ContentPresenter.RenderTransform>
+                            </ContentPresenter>
+                        </Grid>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Playback Slider: 0 radius 4px track + sharp 10x18 #FFFA00 rectangular thumb -->
+    <Style x:Key="EfPlaybackSliderStyle" TargetType="Slider">
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="Background" Value="#FF353535" />
+        <Setter Property="Foreground" Value="{StaticResource EfCanvasAccentBrush}" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Slider">
+                    <Grid x:Name="SliderContainer" Background="Transparent" Control.IsTemplateFocusTarget="True">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="ThumbScale.ScaleX" Value="1.15" />
+                                        <Setter Target="ThumbScale.ScaleY" Value="1.12" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="ThumbScale.ScaleX" Value="1.2" />
+                                        <Setter Target="ThumbScale.ScaleY" Value="1.15" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="SliderContainer.Opacity" Value="0.35" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Grid x:Name="HorizontalTemplate" MinHeight="28">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Rectangle
+                                x:Name="HorizontalTrackRect"
+                                Grid.Row="1"
+                                Grid.ColumnSpan="3"
+                                Height="4"
+                                Fill="{TemplateBinding Background}" />
+                            <Rectangle
+                                x:Name="HorizontalDecreaseRect"
+                                Grid.Row="1"
+                                Grid.Column="0"
+                                Height="4"
+                                Fill="{TemplateBinding Foreground}" />
+                            <Thumb
+                                x:Name="HorizontalThumb"
+                                Grid.Row="0"
+                                Grid.RowSpan="3"
+                                Grid.Column="1"
+                                Width="10"
+                                Height="18"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                RenderTransformOrigin="0.5,0.5"
+                                DataContext="{TemplateBinding Value}"
+                                AutomationProperties.AccessibilityView="Raw"
+                                FocusVisualMargin="-4,-4,-4,-4">
+                                <Thumb.RenderTransform>
+                                    <ScaleTransform x:Name="ThumbScale" ScaleX="1" ScaleY="1" />
+                                </Thumb.RenderTransform>
+                                <Thumb.Template>
+                                    <ControlTemplate TargetType="Thumb">
+                                        <Border
+                                            Background="#FFFFFA00"
+                                            BorderBrush="#FF161616"
+                                            BorderThickness="1"
+                                            CornerRadius="0">
+                                            <Rectangle
+                                                Width="2"
+                                                Height="8"
+                                                Fill="#FF161616"
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center" />
+                                        </Border>
+                                    </ControlTemplate>
+                                </Thumb.Template>
+                            </Thumb>
+                        </Grid>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Result TabView (preserves built-in TabView template parts & UIA SelectionItemPattern) -->
+    <Style x:Key="EfResultTabViewStyle" TargetType="TabView">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="TabWidthMode" Value="SizeToContent" />
+    </Style>
+
+    <!-- Parameter Expander (preserves built-in Expander template parts) -->
+    <Style x:Key="WorkbenchExpanderStyle" TargetType="Expander">
+        <Setter Property="MinHeight" Value="36" />
+        <Setter Property="Padding" Value="10,8" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Margin" Value="0,0,0,2" />
+        <Setter Property="Background" Value="{ThemeResource EfPanelSubtleBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfRuleBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="FontWeight" Value="Bold" />
+    </Style>
+
+    <!-- Parameter NumberBox (preserves built-in NumberBox template parts) -->
+    <Style x:Key="ParameterBox" TargetType="NumberBox">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+        <Setter Property="SpinButtonPlacementMode" Value="Hidden" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="Margin" Value="0,0,0,8" />
+        <Setter Property="MinHeight" Value="{StaticResource CompactControlHeight}" />
+        <Setter Property="ValidationMode" Value="Disabled" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="{ThemeResource EfPanelBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfRuleBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+
+    <!-- =================================================================== -->
+    <!-- Safe Orthogonal Implicit Styles for Stock WinUI 3 Controls          -->
+    <!-- =================================================================== -->
+
+    <Style TargetType="CommandBar">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{StaticResource EfCommandBarTextBrush}" />
+        <Setter Property="CornerRadius" Value="0" />
+    </Style>
+
+    <Style TargetType="AppBarSeparator">
+        <Setter Property="Foreground" Value="{StaticResource EfCommandBarRuleBrush}" />
+    </Style>
+
+    <Style TargetType="Button">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Background" Value="{ThemeResource EfChipBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfRuleBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource EfInkBrush}" />
+    </Style>
+
+    <Style TargetType="TextBox">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="MinHeight" Value="{StaticResource CompactControlHeight}" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="{ThemeResource EfPanelBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfRuleBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+
+    <Style TargetType="NumberBox">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+        <Setter Property="MinHeight" Value="{StaticResource CompactControlHeight}" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="{ThemeResource EfPanelBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfRuleBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+
+    <Style TargetType="ComboBox">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="MinHeight" Value="{StaticResource CompactControlHeight}" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="{ThemeResource EfPanelBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfRuleBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+
+    <Style TargetType="ComboBoxItem">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="CornerRadius" Value="0" />
+    </Style>
+
+    <Style TargetType="CheckBox">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="CornerRadius" Value="0" />
+    </Style>
+
+    <Style TargetType="RadioButton">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="CornerRadius" Value="0" />
+    </Style>
+
+    <Style TargetType="AutoSuggestBox">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="MinHeight" Value="{StaticResource CompactControlHeight}" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="{ThemeResource EfPanelBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfRuleBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+
+    <Style TargetType="ContentDialog">
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="{ThemeResource EfPanelBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfRuleStrongBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="FontFamily" Value="{StaticResource EfFontBody}" />
+        <Setter Property="PrimaryButtonStyle" Value="{StaticResource EfPrimaryButtonStyle}" />
+        <Setter Property="SecondaryButtonStyle" Value="{StaticResource EfSecondaryButtonStyle}" />
+        <Setter Property="CloseButtonStyle" Value="{StaticResource EfSecondaryButtonStyle}" />
+    </Style>
+
+    <Style TargetType="InfoBar">
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="{ThemeResource EfPanelBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfRuleStrongBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="FontFamily" Value="{StaticResource EfFontBody}" />
+    </Style>
+
+    <Style TargetType="MenuFlyoutPresenter">
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="{ThemeResource EfPanelBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfRuleStrongBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="0,2" />
+    </Style>
+
+    <Style TargetType="MenuFlyoutItem">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="CornerRadius" Value="0" />
+    </Style>
+
+    <Style TargetType="ToggleMenuFlyoutItem">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="CornerRadius" Value="0" />
+    </Style>
+
+    <Style TargetType="TabViewItem">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="MinHeight" Value="32" />
+        <Setter Property="CornerRadius" Value="0" />
+    </Style>
+
+    <Style TargetType="ScrollBar">
+        <Setter Property="CornerRadius" Value="0" />
+    </Style>
+
+    <Style TargetType="ToolTip">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="CornerRadius" Value="0" />
+    </Style>
+
+</ResourceDictionary>

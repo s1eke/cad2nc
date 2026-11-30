@@ -12,6 +12,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Windows.System;
 using Windows.UI;
+using Windows.UI.Text;
 
 namespace Cad2Nc.App.Controls;
 
@@ -48,13 +49,61 @@ public sealed class CadCanvas : UserControl
     private bool _travelledDirty = true;
     // Identical XY cuts recur at every depth. Draw each once in the accumulated image.
     private readonly HashSet<(double Ax, double Ay, double Bx, double By, NcMotionKind Kind)> _travelledSegments = [];
-    private static readonly Color CanvasBackground = Color.FromArgb(255, 13, 20, 31);
-    private static readonly Color GridColor = Color.FromArgb(255, 29, 40, 55);
-    private static readonly Color TextColor = Color.FromArgb(255, 141, 159, 182);
-    private static readonly Color PlayedLinear = Color.FromArgb(255, 90, 222, 174);
-    private static readonly Color PlayedRapid = Color.FromArgb(255, 238, 172, 94);
-    private readonly CanvasTextFormat _labelFormat = new() { FontFamily = "Consolas", FontSize = 11 };
-    private readonly CanvasStrokeStyle _dashed = new() { DashStyle = CanvasDashStyle.Dash };
+
+    // Endfield Carbon Optical Stage palette (Section 6.1)
+    private static readonly Color CanvasBackground = Color.FromArgb(0xFF, 0x14, 0x15, 0x17);
+    private static readonly Color GridMinorColor = Color.FromArgb(0xFF, 0x1D, 0x1F, 0x22);
+    private static readonly Color GridMajorColor = Color.FromArgb(0xFF, 0x27, 0x2A, 0x2E);
+    private static readonly Color OriginAxisColor = Color.FromArgb(0xFF, 0x3B, 0x3F, 0x46);
+    private static readonly Color TickTextColor = Color.FromArgb(0xFF, 0x78, 0x7D, 0x87);
+    private static readonly Color CrosshairColor = Color.FromArgb(0xFF, 0x9A, 0xA0, 0xAA);
+    private static readonly Color OriginLabelColor = Color.FromArgb(0xFF, 0xC6, 0xCB, 0xD4);
+    private static readonly Color CarbonInk = Color.FromArgb(0xFF, 0x16, 0x16, 0x16);
+    private static readonly Color OrderTextColor = Color.FromArgb(0xFF, 0xED, 0xED, 0xED);
+
+    // CAD & toolpath vector palette
+    private static readonly Color SourceExcludedColor = Color.FromArgb(0xFF, 0x4D, 0x52, 0x5C);
+    private static readonly Color SourceIncludedColor = Color.FromArgb(0xFF, 0x8F, 0x96, 0xA3);
+    private static readonly Color StockColor = Color.FromArgb(0xFF, 0xD4, 0x9B, 0x38);
+    private static readonly Color FinishedColor = Color.FromArgb(0xFF, 0x34, 0xD3, 0x99);
+    private static readonly Color ToolpathColor = Color.FromArgb(0xFF, 0x38, 0xBD, 0xF8);
+    private static readonly Color RapidColor = Color.FromArgb(0xFF, 0x7D, 0x6B, 0x48);
+    private static readonly Color SignalColor = Color.FromArgb(0xFF, 0xFF, 0xFA, 0x00);
+
+    // UCS & playback telemetry palette
+    private static readonly Color UcsAxisXColor = Color.FromArgb(0xFF, 0xE0, 0x5A, 0x52);
+    private static readonly Color UcsAxisYColor = Color.FromArgb(0xFF, 0x34, 0xD3, 0x99);
+    private static readonly Color PlayedLinear = Color.FromArgb(0xFF, 0x00, 0xFF, 0xA2);
+    private static readonly Color PlayedRapid = Color.FromArgb(0xFF, 0xFF, 0xB3, 0x1F);
+    private static readonly Color CutterCutFill = Color.FromArgb(0x2E, 0xFF, 0xFA, 0x00);
+    private static readonly Color CutterRapidFill = Color.FromArgb(0x28, 0xFF, 0xB3, 0x1F);
+
+    private readonly CanvasTextFormat _labelFormat = new()
+    {
+        FontFamily = "Consolas",
+        FontSize = 10.5f,
+        WordWrapping = CanvasWordWrapping.NoWrap
+    };
+    private readonly CanvasTextFormat _rightLabelFormat = new()
+    {
+        FontFamily = "Consolas",
+        FontSize = 10.5f,
+        HorizontalAlignment = CanvasHorizontalAlignment.Right,
+        WordWrapping = CanvasWordWrapping.NoWrap
+    };
+    private readonly CanvasTextFormat _tagFormat = new()
+    {
+        FontFamily = "Consolas",
+        FontSize = 10.5f,
+        HorizontalAlignment = CanvasHorizontalAlignment.Center,
+        VerticalAlignment = CanvasVerticalAlignment.Center,
+        WordWrapping = CanvasWordWrapping.NoWrap
+    };
+    private readonly CanvasStrokeStyle _sourceDashed = new() { CustomDashStyle = [4f, 4f], LineJoin = CanvasLineJoin.Miter };
+    private readonly CanvasStrokeStyle _stockDashed = new() { CustomDashStyle = [6f, 3f], LineJoin = CanvasLineJoin.Miter };
+    private readonly CanvasStrokeStyle _rapidDashed = new() { CustomDashStyle = [3f, 4f], LineJoin = CanvasLineJoin.Miter };
+    private readonly CanvasStrokeStyle _playedRapidDashed = new() { CustomDashStyle = [3f, 3f], LineJoin = CanvasLineJoin.Miter };
+    private readonly CanvasStrokeStyle _solidMiter = new() { LineJoin = CanvasLineJoin.Miter };
 
     public event EventHandler<ContourPickedEventArgs>? ContourPicked;
     public event EventHandler<ScenePoint>? CoordinateChanged;
@@ -281,49 +330,73 @@ public sealed class CadCanvas : UserControl
     private void DrawStatic(CanvasDrawingSession ds)
     {
         DrawGrid(ds);
-        foreach (var path in _paths.OrderBy(p => p.Kind))
+        foreach (var path in _paths.OrderBy(p => p.Kind).ThenBy(p => _focused.Contains(p.Id)))
         {
             if (path.Points.Count == 0 || !IsVisible(path)) continue;
             if (path.Points.Count == 1)
             {
                 var point = Screen(path.Points[0]);
                 if (float.IsFinite(point.X) && float.IsFinite(point.Y) && point.X >= 0 && point.X <= _canvas.ActualWidth && point.Y >= 0 && point.Y <= _canvas.ActualHeight)
-                    ds.FillCircle(point, 3, ResultColor(path.Kind, PlayedRapid));
+                    ds.FillRectangle(point.X - 2f, point.Y - 2f, 4f, 4f, ResultColor(path.Kind, PlayedRapid));
                 continue;
             }
             var focused = _focused.Contains(path.Id);
             var color = path.Kind switch
             {
-                ScenePathKind.Stock => Color.FromArgb(255, 210, 165, 86),
-                ScenePathKind.Finished => Color.FromArgb(255, 73, 191, 155),
-                ScenePathKind.Rapid => Color.FromArgb(255, 67, 89, 118),
-                ScenePathKind.Toolpath => Color.FromArgb(255, 74, 187, 249),
-                _ => path.IsMachined ? Color.FromArgb(255, 123, 145, 171) : Color.FromArgb(255, 63, 80, 103)
+                ScenePathKind.Stock => StockColor,
+                ScenePathKind.Finished => FinishedColor,
+                ScenePathKind.Rapid => RapidColor,
+                ScenePathKind.Toolpath => ToolpathColor,
+                _ => path.IsMachined ? SourceIncludedColor : SourceExcludedColor
             };
-            if (focused) color = Color.FromArgb(255, 230, 245, 255);
+            if (focused) color = SignalColor;
             // Apply after focus styling so selecting an old result never makes it look current.
             color = ResultColor(path.Kind, color);
-            var width = focused ? 2.6f : path.Kind == ScenePathKind.Toolpath ? 1.8f : 1.1f;
-            var style = path.Kind is ScenePathKind.Source or ScenePathKind.Stock or ScenePathKind.Rapid ? _dashed : null;
+            var width = focused ? 2.6f : path.Kind switch
+            {
+                ScenePathKind.Toolpath => 1.8f,
+                ScenePathKind.Finished => 1.5f,
+                ScenePathKind.Stock => 1.4f,
+                ScenePathKind.Rapid => 1.1f,
+                _ => path.IsMachined ? 1.2f : 1.0f
+            };
+            var style = path.Kind switch
+            {
+                ScenePathKind.Source => _sourceDashed,
+                ScenePathKind.Stock => _stockDashed,
+                ScenePathKind.Rapid => _rapidDashed,
+                _ => null
+            };
             // Clip each segment in double precision before conversion to float; distant engineering
             // coordinates otherwise lose detail or overflow the GPU at extreme zoom levels.
             for (var i = 1; i < path.Points.Count; i++) DrawSegment(ds, path.Points[i - 1], path.Points[i], color, width, style);
-            if (path.Kind == ScenePathKind.Toolpath && ShowDirections) DrawDirection(ds, path, color);
+            if (path.Kind == ScenePathKind.Toolpath && ShowDirections) DrawDirection(ds, path, color, focused);
         }
         DrawOrigin(ds);
         if (_paths.Count == 0)
         {
-            using var title = new CanvasTextFormat { FontFamily = "Segoe UI", FontSize = 24, HorizontalAlignment = CanvasHorizontalAlignment.Center };
-            using var subtitle = new CanvasTextFormat { FontFamily = "Segoe UI", FontSize = 13, HorizontalAlignment = CanvasHorizontalAlignment.Center };
+            using var title = new CanvasTextFormat
+            {
+                FontFamily = "Microsoft YaHei UI",
+                FontSize = 22,
+                FontWeight = new FontWeight { Weight = 700 },
+                HorizontalAlignment = CanvasHorizontalAlignment.Center
+            };
+            using var subtitle = new CanvasTextFormat
+            {
+                FontFamily = "Microsoft YaHei UI",
+                FontSize = 12.5f,
+                HorizontalAlignment = CanvasHorizontalAlignment.Center
+            };
             var y = (float)_canvas.ActualHeight / 2;
-            ds.DrawText(EmptyTitle, new Windows.Foundation.Rect(0, y - 44, _canvas.ActualWidth, 40), Color.FromArgb(255, 218, 229, 243), title);
-            ds.DrawText(EmptySubtitle, new Windows.Foundation.Rect(0, y + 4, _canvas.ActualWidth, 28), TextColor, subtitle);
+            ds.DrawText(EmptyTitle, new Windows.Foundation.Rect(0, y - 42, _canvas.ActualWidth, 38), OrderTextColor, title);
+            ds.DrawText(EmptySubtitle, new Windows.Foundation.Rect(0, y + 4, _canvas.ActualWidth, 28), TickTextColor, subtitle);
         }
     }
 
     private Color ResultColor(ScenePathKind kind, Color color) =>
         IsPlanStale && kind is ScenePathKind.Finished or ScenePathKind.Rapid or ScenePathKind.Toolpath
-            ? Color.FromArgb((byte)Math.Round(color.A * .38), color.R, color.G, color.B)
+            ? Color.FromArgb((byte)Math.Round(color.A * .34), color.R, color.G, color.B)
             : color;
 
     private void DrawSegment(CanvasDrawingSession ds, ScenePoint a, ScenePoint b, Color color, float width, CanvasStrokeStyle? style)
@@ -395,7 +468,7 @@ public sealed class CadCanvas : UserControl
                     {
                         if (a.X > b.X || (a.X == b.X && a.Y > b.Y)) (a, b) = (b, a);
                         if (_travelledSegments.Add((a.X, a.Y, b.X, b.Y, rapid ? NcMotionKind.Rapid : NcMotionKind.Linear)))
-                            DrawPlaybackSegment(ds, a, b, rapid ? PlayedRapid : PlayedLinear, rapid ? 1.7f : 2.3f, rapid ? _dashed : null);
+                            DrawPlaybackSegment(ds, a, b, rapid ? PlayedRapid : PlayedLinear, rapid ? 1.5f : 2.2f, rapid ? _playedRapidDashed : null);
                     }
                 }
                 previous = point;
@@ -421,12 +494,13 @@ public sealed class CadCanvas : UserControl
     private void DrawPlayback(CanvasDrawingSession ds, NcPlaybackFrame frame)
     {
         var motion = frame.Motion;
-        var color = motion.Kind == NcMotionKind.Rapid ? PlayedRapid : PlayedLinear;
+        var isRapid = motion.Kind == NcMotionKind.Rapid;
+        var motionColor = isRapid ? PlayedRapid : PlayedLinear;
         if (MotionVisible(motion.Kind))
         {
-            var remainingColor = Color.FromArgb(95, color.R, color.G, color.B);
-            DrawPlaybackMotion(ds, motion, 1, remainingColor, 4);
-            DrawPlaybackMotion(ds, motion, frame.MotionProgress, color, 3, motion.Kind == NcMotionKind.Rapid ? _dashed : null);
+            var remainingColor = Color.FromArgb(89, motionColor.R, motionColor.G, motionColor.B);
+            DrawPlaybackMotion(ds, motion, 1, remainingColor, 3.5f);
+            DrawPlaybackMotion(ds, motion, frame.MotionProgress, motionColor, isRapid ? 1.8f : 2.6f, isRapid ? _playedRapidDashed : null);
         }
         var point = PlaybackScreen(frame.Position);
         var rawRadius = _toolDiameter * _scale / 2;
@@ -436,17 +510,23 @@ public sealed class CadCanvas : UserControl
             point.X + radius < -8 || point.X - radius > _canvas.ActualWidth + 8 ||
             point.Y + radius < -8 || point.Y - radius > _canvas.ActualHeight + 8) return;
         var center = new Vector2((float)point.X, (float)point.Y);
+        var headStroke = isRapid ? PlayedRapid : SignalColor;
+        var headFill = isRapid ? CutterRapidFill : CutterCutFill;
         if (radius > 0)
         {
-            ds.FillCircle(center, (float)radius, Color.FromArgb(48, color.R, color.G, color.B));
-            ds.DrawCircle(center, (float)radius, color, 2);
+            ds.FillCircle(center, (float)radius, headFill);
+            if (isRapid)
+                ds.DrawCircle(center, (float)radius, headStroke, 2.0f, _playedRapidDashed);
+            else
+                ds.DrawCircle(center, (float)radius, headStroke, 2.0f);
         }
         // The center stays readable even when the physical tool diameter is subpixel.
         if (point.X >= -8 && point.X <= _canvas.ActualWidth + 8 && point.Y >= -8 && point.Y <= _canvas.ActualHeight + 8)
         {
-            ds.DrawLine(center - new Vector2(7, 0), center + new Vector2(7, 0), color, 1.2f);
-            ds.DrawLine(center - new Vector2(0, 7), center + new Vector2(0, 7), color, 1.2f);
-            ds.FillCircle(center, 2.5f, Color.FromArgb(255, 255, 255, 255));
+            ds.DrawLine(center - new Vector2(7f, 0), center + new Vector2(7f, 0), headStroke, 1.2f);
+            ds.DrawLine(center - new Vector2(0, 7f), center + new Vector2(0, 7f), headStroke, 1.2f);
+            ds.FillRectangle(center.X - 2f, center.Y - 2f, 4f, 4f, CarbonInk);
+            ds.DrawRectangle(center.X - 2f, center.Y - 2f, 4f, 4f, headStroke, 1.0f);
         }
     }
 
@@ -456,32 +536,86 @@ public sealed class CadCanvas : UserControl
         var power = Math.Pow(10, Math.Floor(Math.Log10(target)));
         var norm = target / power;
         var step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * power;
-        var bottomLeft = World(0, _canvas.ActualHeight); var topRight = World(_canvas.ActualWidth, 0);
+        var bottomLeft = World(0, _canvas.ActualHeight);
+        var topRight = World(_canvas.ActualWidth, 0);
         var startX = Math.Floor((bottomLeft.X - Origin.X) / step) * step;
         var startY = Math.Floor((bottomLeft.Y - Origin.Y) / step) * step;
+        var width = (float)_canvas.ActualWidth;
+        var height = (float)_canvas.ActualHeight;
+
+        if (step * _scale >= 80.0)
+        {
+            var halfStep = step * 0.5;
+            for (var i = 0; i < 302; i++)
+            {
+                var x = startX - halfStep + i * step;
+                if (x > topRight.X - Origin.X) break;
+                var sx = Screen(new ScenePoint(x + Origin.X, bottomLeft.Y)).X;
+                if (sx >= 0 && sx <= width)
+                    ds.DrawLine(sx, 0, sx, height, GridMinorColor, 1.0f);
+            }
+            for (var i = 0; i < 302; i++)
+            {
+                var y = startY - halfStep + i * step;
+                if (y > topRight.Y - Origin.Y) break;
+                var sy = Screen(new ScenePoint(bottomLeft.X, y + Origin.Y)).Y;
+                if (sy >= 0 && sy <= height)
+                    ds.DrawLine(0, sy, width, sy, GridMinorColor, 1.0f);
+            }
+        }
+
         for (var i = 0; i < 300; i++)
         {
             var x = startX + i * step; if (x > topRight.X - Origin.X) break;
             var sx = Screen(new ScenePoint(x + Origin.X, bottomLeft.Y)).X;
-            ds.DrawLine(sx, 0, sx, (float)_canvas.ActualHeight, GridColor);
-            ds.DrawText(NumberInputNormalizer.FormatGridLabel(x), sx + 4, 8, TextColor, _labelFormat);
+            ds.DrawLine(sx, 0, sx, height, GridMajorColor, 1.0f);
         }
         for (var i = 0; i < 300; i++)
         {
             var y = startY + i * step; if (y > topRight.Y - Origin.Y) break;
             var sy = Screen(new ScenePoint(bottomLeft.X, y + Origin.Y)).Y;
-            ds.DrawLine(0, sy, (float)_canvas.ActualWidth, sy, GridColor);
-            ds.DrawText(NumberInputNormalizer.FormatGridLabel(y), 8, sy + 3, TextColor, _labelFormat);
+            ds.DrawLine(0, sy, width, sy, GridMajorColor, 1.0f);
+        }
+
+        var originScreen = Screen(Origin);
+        if (float.IsFinite(originScreen.X) && originScreen.X >= 0 && originScreen.X <= width)
+            ds.DrawLine(originScreen.X, 0, originScreen.X, height, OriginAxisColor, 1.0f);
+        if (float.IsFinite(originScreen.Y) && originScreen.Y >= 0 && originScreen.Y <= height)
+            ds.DrawLine(0, originScreen.Y, width, originScreen.Y, OriginAxisColor, 1.0f);
+
+        for (var i = 0; i < 300; i++)
+        {
+            var x = startX + i * step; if (x > topRight.X - Origin.X) break;
+            var sx = Screen(new ScenePoint(x + Origin.X, bottomLeft.Y)).X;
+            ds.DrawText(NumberInputNormalizer.FormatGridLabel(x), sx + 4, 6, TickTextColor, _labelFormat);
+        }
+        for (var i = 0; i < 300; i++)
+        {
+            var y = startY + i * step; if (y > topRight.Y - Origin.Y) break;
+            var sy = Screen(new ScenePoint(bottomLeft.X, y + Origin.Y)).Y;
+            ds.DrawText(NumberInputNormalizer.FormatGridLabel(y), 8, sy + 2, TickTextColor, _labelFormat);
         }
     }
 
-    private void DrawDirection(CanvasDrawingSession ds, ScenePath path, Color color)
+    private void DrawDirection(CanvasDrawingSession ds, ScenePath path, Color color, bool focused)
     {
         var start = Screen(path.Points[0]);
         if (start.X >= -20 && start.Y >= -20 && start.X <= _canvas.ActualWidth + 20 && start.Y <= _canvas.ActualHeight + 20)
         {
-            ds.FillCircle(start, 3.3f, color);
-            if (path.Order > 0) ds.DrawText(path.Order.ToString(CultureInfo.InvariantCulture), start + new Vector2(7, -20), color, _labelFormat);
+            ds.FillRectangle(start.X - 2f, start.Y - 2f, 4f, 4f, color);
+            if (path.Order > 0)
+            {
+                var orderText = path.Order.ToString("D2", CultureInfo.InvariantCulture);
+                var boxW = Math.Max(20f, orderText.Length * 7f + 8f);
+                const float boxH = 16f;
+                var boxX = start.X + 6f;
+                var boxY = start.Y - 19f;
+                var tagBg = ResultColor(path.Kind, CarbonInk);
+                var tagFg = ResultColor(path.Kind, focused ? SignalColor : OrderTextColor);
+                ds.FillRectangle(boxX, boxY, boxW, boxH, tagBg);
+                ds.DrawRectangle(boxX, boxY, boxW, boxH, color, 1.0f);
+                ds.DrawText(orderText, new Windows.Foundation.Rect(boxX, boxY, boxW, boxH), tagFg, _tagFormat);
+            }
         }
         var lengths = new double[path.Points.Count - 1]; var total = 0d;
         for (var i = 0; i < lengths.Length; i++) { var a = path.Points[i]; var b = path.Points[i + 1]; lengths[i] = Math.Sqrt(Math.Pow(b.X - a.X, 2) + Math.Pow(b.Y - a.Y, 2)); total += lengths[i]; }
@@ -493,10 +627,18 @@ public sealed class CadCanvas : UserControl
             var mid = Screen(new ScenePoint(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t));
             if (mid.X < -20 || mid.Y < -20 || mid.X > _canvas.ActualWidth + 20 || mid.Y > _canvas.ActualHeight + 20) return;
             var direction = Vector2.Normalize(new Vector2((float)(b.X - a.X), (float)(a.Y - b.Y)));
+            if (!float.IsFinite(direction.X) || !float.IsFinite(direction.Y)) return;
             var normal = new Vector2(-direction.Y, direction.X);
-            ds.DrawLine(mid - direction * 8, mid + direction * 8, color, 2);
-            ds.DrawLine(mid + direction * 8, mid + direction * 2 + normal * 4, color, 2);
-            ds.DrawLine(mid + direction * 8, mid + direction * 2 - normal * 4, color, 2);
+            var tip = mid + direction * 7f;
+            var leftWing = mid - direction * 7f + normal * 4.5f;
+            var rightWing = mid - direction * 7f - normal * 4.5f;
+            using var builder = new CanvasPathBuilder(ds.Device);
+            builder.BeginFigure(leftWing);
+            builder.AddLine(tip);
+            builder.AddLine(rightWing);
+            builder.EndFigure(CanvasFigureLoop.Open);
+            using var chevron = CanvasGeometry.CreatePath(builder);
+            ds.DrawGeometry(chevron, color, 1.8f, _solidMiter);
             return;
         }
     }
@@ -508,18 +650,51 @@ public sealed class CadCanvas : UserControl
             var origin = Screen(Origin);
             if (origin.X > -30 && origin.Y > -30 && origin.X < _canvas.ActualWidth + 30 && origin.Y < _canvas.ActualHeight + 30)
             {
-                ds.DrawCircle(origin, 6, Color.FromArgb(255, 241, 195, 114), 1.5f);
-                ds.DrawLine(origin - new Vector2(10, 0), origin + new Vector2(10, 0), TextColor);
-                ds.DrawLine(origin - new Vector2(0, 10), origin + new Vector2(0, 10), TextColor);
-                ds.DrawText(OriginLabel + " · 0, 0", origin + new Vector2(12, 8), TextColor, _labelFormat);
+                ds.DrawLine(origin - new Vector2(10f, 0), origin + new Vector2(10f, 0), CrosshairColor, 1.0f);
+                ds.DrawLine(origin - new Vector2(0, 10f), origin + new Vector2(0, 10f), CrosshairColor, 1.0f);
+                using var diamondBuilder = new CanvasPathBuilder(ds.Device);
+                diamondBuilder.BeginFigure(origin + new Vector2(0, -5f));
+                diamondBuilder.AddLine(origin + new Vector2(5f, 0));
+                diamondBuilder.AddLine(origin + new Vector2(0, 5f));
+                diamondBuilder.AddLine(origin + new Vector2(-5f, 0));
+                diamondBuilder.EndFigure(CanvasFigureLoop.Closed);
+                using var diamond = CanvasGeometry.CreatePath(diamondBuilder);
+                ds.DrawGeometry(diamond, SignalColor, 1.5f, _solidMiter);
+                ds.DrawText(OriginLabel + " │ 0, 0", origin + new Vector2(12f, 6f), OriginLabelColor, _labelFormat);
             }
         }
-        var marker = new Vector2(30, (float)_canvas.ActualHeight - 30);
-        ds.DrawLine(marker, marker + new Vector2(30, 0), Color.FromArgb(255, 230, 139, 136), 2);
-        ds.DrawLine(marker, marker + new Vector2(0, -30), Color.FromArgb(255, 108, 193, 155), 2);
-        ds.DrawText("X", marker + new Vector2(35, -7), TextColor, _labelFormat);
-        ds.DrawText("Y", marker + new Vector2(-3, -48), TextColor, _labelFormat);
-        ds.DrawText("mm", (float)_canvas.ActualWidth - 38, (float)_canvas.ActualHeight - 25, TextColor, _labelFormat);
+
+        var marker = new Vector2(28f, (float)_canvas.ActualHeight - 28f);
+        var xEnd = marker + new Vector2(28f, 0);
+        var yEnd = marker + new Vector2(0, -28f);
+        ds.DrawLine(marker, xEnd, UcsAxisXColor, 2.0f);
+        ds.DrawLine(marker, yEnd, UcsAxisYColor, 2.0f);
+
+        using (var xArrowBuilder = new CanvasPathBuilder(ds.Device))
+        {
+            xArrowBuilder.BeginFigure(xEnd + new Vector2(-5f, -3f));
+            xArrowBuilder.AddLine(xEnd);
+            xArrowBuilder.AddLine(xEnd + new Vector2(-5f, 3f));
+            xArrowBuilder.EndFigure(CanvasFigureLoop.Open);
+            using var xArrow = CanvasGeometry.CreatePath(xArrowBuilder);
+            ds.DrawGeometry(xArrow, UcsAxisXColor, 1.6f, _solidMiter);
+        }
+        using (var yArrowBuilder = new CanvasPathBuilder(ds.Device))
+        {
+            yArrowBuilder.BeginFigure(yEnd + new Vector2(-3f, 5f));
+            yArrowBuilder.AddLine(yEnd);
+            yArrowBuilder.AddLine(yEnd + new Vector2(3f, 5f));
+            yArrowBuilder.EndFigure(CanvasFigureLoop.Open);
+            using var yArrow = CanvasGeometry.CreatePath(yArrowBuilder);
+            ds.DrawGeometry(yArrow, UcsAxisYColor, 1.6f, _solidMiter);
+        }
+
+        ds.FillRectangle(marker.X - 1.5f, marker.Y - 1.5f, 3f, 3f, CrosshairColor);
+        ds.DrawText("X", marker + new Vector2(33f, -7f), CrosshairColor, _labelFormat);
+        ds.DrawText("Y", marker + new Vector2(-4f, -45f), CrosshairColor, _labelFormat);
+
+        var unitRect = new Windows.Foundation.Rect(0, _canvas.ActualHeight - 24, Math.Max(0, _canvas.ActualWidth - 12), 18);
+        ds.DrawText("UNIT │ MM", unitRect, TickTextColor, _rightLabelFormat);
     }
 
     private void Wheel(object sender, PointerRoutedEventArgs e)
@@ -665,6 +840,12 @@ public sealed class CadCanvas : UserControl
         ReleaseDrawingCaches();
         _canvas.RemoveFromVisualTree();
         _labelFormat.Dispose();
-        _dashed.Dispose();
+        _rightLabelFormat.Dispose();
+        _tagFormat.Dispose();
+        _sourceDashed.Dispose();
+        _stockDashed.Dispose();
+        _rapidDashed.Dispose();
+        _playedRapidDashed.Dispose();
+        _solidMiter.Dispose();
     }
 }

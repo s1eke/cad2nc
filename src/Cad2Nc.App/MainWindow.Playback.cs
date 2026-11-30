@@ -21,7 +21,7 @@ public sealed partial class MainWindow
     private bool _syncingPlayback;
     private NcPlaybackProgram? _canvasPlayback;
     private NcPreviewRow[] _ncRows = [];
-    private Brush? _activeNcBrush, _clearNcBrush;
+    private Brush? _activeNcBrush, _activeNcMarkerBrush, _clearNcBrush;
     private int _activeNcLine = -1;
     private long _lastNcScroll;
 
@@ -71,11 +71,13 @@ public sealed partial class MainWindow
 
     private void SetNcRows(IReadOnlyList<string> lines)
     {
-        _activeNcBrush ??= new SolidColorBrush(ColorHelper.FromArgb(255, 32, 77, 101));
+        _activeNcBrush ??= new SolidColorBrush(ColorHelper.FromArgb(0x26, 0xFF, 0xFA, 0x00));
+        _activeNcMarkerBrush ??= new SolidColorBrush(ColorHelper.FromArgb(0xFF, 0xFF, 0xFA, 0x00));
         _clearNcBrush ??= new SolidColorBrush(Colors.Transparent);
         var activeBrush = _activeNcBrush;
+        var markerBrush = _activeNcMarkerBrush;
         var clearBrush = _clearNcBrush;
-        _ncRows = lines.Select((code, index) => new NcPreviewRow(code, index + 1, activeBrush, clearBrush)).ToArray();
+        _ncRows = lines.Select((code, index) => new NcPreviewRow(code, index + 1, activeBrush, markerBrush, clearBrush)).ToArray();
         _activeNcLine = -1; NcList.ItemsSource = _ncRows;
     }
 
@@ -138,11 +140,11 @@ public sealed partial class MainWindow
         var source = _session.IsNcDocument
             ? $"NC 第 {motion.LineIndex + 1} 行"
             : _session.SelectedBatchProgram is { } batchProgram
-                ? $"母板 {batchProgram.SheetContourId} · NC 第 {motion.LineIndex + 1} 行"
+                ? $"母板 {batchProgram.SheetContourId} │ NC 第 {motion.LineIndex + 1} 行"
             : motion.OperationNumber > 0
-                ? $"刀次 {motion.OperationNumber}/{motion.OperationCount} · 路径 {motion.PathNumber} · 第 {motion.PassNumber}/{motion.PassCount} 层 · NC 第 {motion.LineIndex + 1} 行"
-                : $"轮廓 {motion.PathNumber} · 第 {motion.PassNumber}/{motion.PassCount} 层 · NC 第 {motion.LineIndex + 1} 行";
-        PlaybackStatusText.Text = $"{action} · {source} · " +
+                ? $"刀次 {motion.OperationNumber}/{motion.OperationCount} │ 路径 {motion.PathNumber} │ 第 {motion.PassNumber}/{motion.PassCount} 层 │ NC 第 {motion.LineIndex + 1} 行"
+                : $"轮廓 {motion.PathNumber} │ 第 {motion.PassNumber}/{motion.PassCount} 层 │ NC 第 {motion.LineIndex + 1} 行";
+        PlaybackStatusText.Text = $"{action} │ {source} │ " +
             $"{FormatPlaybackTime(playback.PositionSeconds)} / {FormatPlaybackTime(playback.Program!.DurationSeconds)}";
     }
 
@@ -183,12 +185,24 @@ public sealed partial class MainWindow
         UpdatePlaybackUi();
     }
 
-    public sealed class NcPreviewRow(string code, int lineNumber, Brush activeBrush, Brush clearBrush) : ObservableObject
+    public sealed class NcPreviewRow(string code, int lineNumber, Brush activeBrush, Brush markerBrush, Brush clearBrush) : ObservableObject
     {
         private bool active;
         public string Code { get; } = code;
         public int LineNumber { get; } = lineNumber;
-        public bool IsActive { get => active; set { if (SetProperty(ref active, value)) OnPropertyChanged(nameof(ActiveBackground)); } }
+        public bool IsActive
+        {
+            get => active;
+            set
+            {
+                if (SetProperty(ref active, value))
+                {
+                    OnPropertyChanged(nameof(ActiveBackground));
+                    OnPropertyChanged(nameof(ActiveMarkerBrush));
+                }
+            }
+        }
         public Brush ActiveBackground => IsActive ? activeBrush : clearBrush;
+        public Brush ActiveMarkerBrush => IsActive ? markerBrush : clearBrush;
     }
 }

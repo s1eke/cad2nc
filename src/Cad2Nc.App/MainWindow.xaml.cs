@@ -67,7 +67,6 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "CAD2NC.ico"));
         InitializeTitleBar();
-        if (Microsoft.UI.Composition.SystemBackdrops.MicaController.IsSupported()) SystemBackdrop = new MicaBackdrop();
         var dpi = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96d;
         var workArea = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
         var initialWidth = (int)Math.Min(1440 * dpi, workArea.Width - 24 * dpi);
@@ -98,7 +97,7 @@ public sealed partial class MainWindow : Window
         foreach (var box in _numberBoxes.Values)
             box.LostFocus += Parameter_LostFocus;
         Root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(Root_PointerPressed), handledEventsToo: true);
-        SetConfigurationSource(ConfigurationDefaults.Name(_session.Config.Machine.Profile) + " · 启动参数", _session.Config);
+        SetConfigurationSource(ConfigurationDefaults.Name(_session.Config.Machine.Profile) + " │ 启动参数", _session.Config);
         ContourList.ItemsSource = _filteredContours;
         DiagnosticList.ItemsSource = _diagnosticGroups;
         ResultTabs.SelectedItem = DiagnosticTab;
@@ -131,6 +130,12 @@ public sealed partial class MainWindow : Window
             catch (Exception error) { ShowNotice("初始化失败", error.Message, InfoBarSeverity.Error); }
         };
         Root.SizeChanged += (_, _) => { if (_numberBoxes is not null) ApplyView(); };
+        Root.ActualThemeChanged += (_, _) =>
+        {
+            ApplyTitleBarColors();
+            _guideKey = "";
+            if (_page == AppPage.Guide) RefreshGuide();
+        };
         AppWindow.Closing += Window_Closing;
         Activated += (_, args) => { if (args.WindowActivationState == WindowActivationState.Deactivated) DropHighlight.Visibility = Visibility.Collapsed; };
         InitializePlayback();
@@ -209,7 +214,7 @@ public sealed partial class MainWindow : Window
             StatusText.Text = BottomStatus(_session.Status);
             FileHeading.Text = _session.Document is null && !_session.IsNcDocument ? "准备新的加工任务" : _session.FileName;
             ToolTipService.SetToolTip(FileHeading, _session.SourcePath);
-            DocumentTitle.Text = _session.IsNcDocument ? _session.FileName + " · 只读 NC" : (_session.TaskPath is null ? (_session.Document is null ? "未命名任务" : _session.FileName) : Path.GetFileNameWithoutExtension(_session.TaskPath)) + (_session.IsDirty ? " · 未保存" : "");
+            DocumentTitle.Text = "// " + (_session.IsNcDocument ? _session.FileName + " │ 只读 NC" : (_session.TaskPath is null ? (_session.Document is null ? "未命名任务" : _session.FileName) : Path.GetFileNameWithoutExtension(_session.TaskPath)) + (_session.IsDirty ? " │ 未保存" : ""));
             ToolTipService.SetToolTip(DocumentTitle, _session.TaskPath ?? _session.SourcePath);
             Title = $"{_session.FileName} — CAD2NC";
             SelectionSummary.Text = $"{_session.Contours.Count(c => c.IsIncluded)} / {_session.Contours.Count} 个轮廓";
@@ -293,7 +298,7 @@ public sealed partial class MainWindow : Window
             : 0;
         foreach (var row in _session.Contours)
             row.ToolpathOrderText = orders.TryGetValue(row.Id, out var order)
-                ? $"顺序 {order} · {layerCount} 遍"
+                ? $"#{order:D2} │ {layerCount} 遍"
                 : "";
     }
 
@@ -313,9 +318,9 @@ public sealed partial class MainWindow : Window
             var count = group.Sum(d => d.Count);
             var summary = group.Key.Code switch
             {
-                "reader.unsupported" => $"CAD 兼容性诊断 · {count} 项，请核对图纸完整性",
-                "reader.notice" => $"CAD 读取提示 · {count} 项",
-                "reader.reference" => $"CAD 非图形对象与引用提示 · {count} 项",
+                "reader.unsupported" => $"CAD 兼容性诊断 │ {count} 项，请核对图纸完整性",
+                "reader.notice" => $"CAD 读取提示 │ {count} 项",
+                "reader.reference" => $"CAD 非图形对象与引用提示 │ {count} 项",
                 _ => count > 1 ? $"{group.First().Message}（共 {count} 项）" : group.First().Message
             };
             var messages = string.Join("\n\n", group.Select(d => d.Message).Distinct());
@@ -394,7 +399,7 @@ public sealed partial class MainWindow : Window
             Preview.SetFocused([]); Preview.SetScene(ncPaths, true); return;
         }
         _sceneNcDocument = null;
-        Preview.EmptyTitle = "打开文件，开始工作";
+        Preview.EmptyTitle = "打开图纸，开始加工";
         Preview.EmptySubtitle = "打开 DWG / DXF 生成刀路，或打开 NC 查看轨迹";
         var document = _session.Document;
         if (document is null) { _sceneDocument = null; _scenePlan = null; _sceneBatchResult = null; _sceneGeneratedPlayback = null; Preview.SetScene([], false); return; }
@@ -441,7 +446,7 @@ public sealed partial class MainWindow : Window
                         paths.Add(new ScenePath($"{program.SheetContourId}:NC RAPID", [start, end], ScenePathKind.Rapid));
                 }
             }
-            Preview.OriginLabel = "多母板 · 各板 G54";
+            Preview.OriginLabel = "多母板 │ 各板 G54";
         }
         else if (plan is not null && plan.Request.Document.Id == document.Id)
         {
@@ -483,31 +488,31 @@ public sealed partial class MainWindow : Window
     {
         if (_session.NcDocument is { } ncDocument)
         {
-            OriginSummary.Text = ncDocument.Program is { } p ? $"{p.WorkCoordinateSystem} · 程序坐标（mm）" : "NC 原文与参数";
+            OriginSummary.Text = ncDocument.Program is { } p ? $"{p.WorkCoordinateSystem} │ 程序坐标（mm）" : "NC 原文与参数";
             PlanSummary.Text = ncDocument.Program is { } program
-                ? $"{ncDocument.Lines.Count} 行 · {program.Motions.Length} 个运动块 · 移动时间约 {program.DurationSeconds / 60:0.##} min"
+                ? $"{ncDocument.Lines.Count} 行 │ {program.Motions.Length} 个运动块 │ 移动时间约 {program.DurationSeconds / 60:0.##} min"
                 : "无法生成完整轨迹；原文和可识别参数仍可查看。";
             CutOrderSummary.Text = "";
             return;
         }
         if (_session.IsBatchMode && _session.BatchResult is { } batch)
         {
-            OriginSummary.Text = $"多母板 · {batch.Programs.Length} 个独立 G54";
+            OriginSummary.Text = $"多母板 │ {batch.Programs.Length} 个独立 G54";
             PlanSummary.Text = (_session.HasStalePlan ? "上次多母板结果已过期，请重新生成。\n" : "") +
                 string.Join("\n", batch.Programs.Select((program, index) =>
-                    $"{index + 1}. {program.SheetContourId} · {program.Plan.Toolpaths.Length} 条路线 · {program.SuggestedFileName}"));
+                    $"{index + 1:D2} │ {program.SheetContourId} │ {program.Plan.Toolpaths.Length} 条路线 │ {program.SuggestedFileName}"));
             CutOrderSummary.Text = _session.HasStalePlan
                 ? "设置已变化，旧的多母板结果不能切换预览或导出；请重新生成刀路。"
                 : _session.SelectedBatchProgram is { } selected
-                    ? $"当前预览母板 {selected.SheetContourId} · 可播放、复制该板 NC；导出时仍按母板分别生成独立 NC。"
-                    : "全图静态预览 · 点击母板任意位置或列表项即可加载该板 NC 并播放。";
+                    ? $"当前预览母板 {selected.SheetContourId} │ 可播放、复制该板 NC；导出时仍按母板分别生成独立 NC。"
+                    : "全图静态预览 │ 点击母板任意位置或列表项即可加载该板 NC 并播放。";
             return;
         }
         var plan = _session.Plan;
         if (plan is null)
         {
             OriginSummary.Text = CurrentOriginDescription();
-            PlanSummary.Text = _session.HasStalePlan ? "设置已变化，旧结果不能导出。请重新生成。" : "二维预览 · 刀心预补偿 G40 · 同一组刀路生成 NC";
+            PlanSummary.Text = _session.HasStalePlan ? "设置已变化，旧结果不能导出。请重新生成。" : "二维预览 │ 刀心预补偿 G40 │ 同一组刀路生成 NC";
             CutOrderSummary.Text = "加工顺序：先完成留皮层，再完成最终层";
             return;
         }
@@ -518,9 +523,9 @@ public sealed partial class MainWindow : Window
         var passes = depths.Count;
         var movement = _session.Playback.Program is { } playback ? $"编程移动约 {playback.DurationSeconds / 60:0.##} min" : $"每圈 {length:0.##} mm";
         var passText = passes > 1
-            ? plan.Config.Machining.LeaveSkin > 0 ? $"留皮 {plan.Config.Machining.LeaveSkin:0.###} mm · {passes} 遍" : $"分层 {passes} 遍"
+            ? plan.Config.Machining.LeaveSkin > 0 ? $"留皮 {plan.Config.Machining.LeaveSkin:0.###} mm │ {passes} 遍" : $"分层 {passes} 遍"
             : "单次最终深度";
-        PlanSummary.Text = (_session.HasStalePlan ? "上次结果已过期，请重新生成。\n" : "") + $"{plan.Toolpaths.Length} 条路线 · {passText} · {movement}\n板面 Z{plan.Config.SurfaceZ:0.###} → 最终 Z{plan.Config.Machining.CuttingDepth:0.###} mm\n未模拟材料切除、装夹或换刀内部动作" + (plan.Config.Machine.EmitM17 ? "与 M17" : "") + "。";
+        PlanSummary.Text = (_session.HasStalePlan ? "上次结果已过期，请重新生成。\n" : "") + $"{plan.Toolpaths.Length} 条路线 │ {passText} │ {movement}\n板面 Z{plan.Config.SurfaceZ:0.###} → 最终 Z{plan.Config.Machining.CuttingDepth:0.###} mm\n未模拟材料切除、装夹或换刀内部动作" + (plan.Config.Machine.EmitM17 ? "与 M17" : "") + "。";
         var order = plan.Toolpaths.Select((path, index) => $"{index + 1}:{path.ContourId}").ToArray();
         var shownOrder = order.Length <= 16 ? string.Join(" → ", order) : string.Join(" → ", order.Take(16)) + $" → …（共 {order.Length} 条）";
         var depthSummary = passes > 1
@@ -729,7 +734,7 @@ public sealed partial class MainWindow : Window
         }
         finally { _refiltering = false; }
         SetPreviewFocus();
-        ContourCount.Text = $"显示 {_filteredContours.Count} / {_session.Contours.Count} · 勾选参与加工";
+        ContourCount.Text = $"显示 {_filteredContours.Count} / {_session.Contours.Count} │ 勾选参与加工";
         ContourAllToggle.IsChecked = !_showToolpathOrder;
         ContourOrderToggle.IsChecked = _showToolpathOrder;
         RefreshContourSelection();
@@ -1169,10 +1174,32 @@ public sealed partial class MainWindow : Window
             else if (severity == InfoBarSeverity.Success) ClearSettingsError();
         }
     }
-    private async Task<ContentDialogResult> ShowDialogAsync(string title, string message, string primary, string close, string? secondary = null)
+    private async Task<ContentDialogResult> ShowDialogAsync(string title, string message, string primary, string close, string? secondary = null, bool destructiveSecondary = false)
     {
         if (_dialogOpen) return ContentDialogResult.None;
-        var dialog = new ContentDialog { XamlRoot = Root.XamlRoot, Title = title, Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap }, PrimaryButtonText = primary, CloseButtonText = close, SecondaryButtonText = secondary ?? "", DefaultButton = ContentDialogButton.Primary };
+        var resources = Microsoft.UI.Xaml.Application.Current.Resources;
+        var body = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap };
+        if (resources.TryGetValue("EfBodyStyle", out var bodyStyle) && bodyStyle is Style textStyle) body.Style = textStyle;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            RequestedTheme = Root.ActualTheme,
+            Title = title,
+            Content = body,
+            PrimaryButtonText = primary,
+            CloseButtonText = close,
+            SecondaryButtonText = secondary ?? "",
+            DefaultButton = ContentDialogButton.Primary
+        };
+        if (resources.TryGetValue("EfPrimaryButtonStyle", out var primaryStyleObj) && primaryStyleObj is Style primaryStyle)
+            dialog.PrimaryButtonStyle = primaryStyle;
+        if (resources.TryGetValue("EfSecondaryButtonStyle", out var secondaryStyleObj) && secondaryStyleObj is Style secondaryStyle)
+        {
+            dialog.CloseButtonStyle = secondaryStyle;
+            dialog.SecondaryButtonStyle = secondaryStyle;
+        }
+        if (destructiveSecondary && resources.TryGetValue("EfDangerButtonStyle", out var dangerStyleObj) && dangerStyleObj is Style dangerStyle)
+            dialog.SecondaryButtonStyle = dangerStyle;
         _dialogOpen = true;
         try { return await dialog.ShowAsync(); }
         finally { _dialogOpen = false; }
@@ -1199,7 +1226,7 @@ public sealed partial class MainWindow : Window
                 }
             }
             if (!_session.IsDirty || _session.Document is null) return true;
-            var discard = await ShowDialogAsync("保存当前加工任务？", "轮廓加工选择和参数有未保存的修改。", "保存", "取消", "不保存");
+            var discard = await ShowDialogAsync("保存当前加工任务？", "轮廓加工选择和参数有未保存的修改。", "保存", "取消", "不保存", destructiveSecondary: true);
             if (discard == ContentDialogResult.Secondary) return true;
             if (discard != ContentDialogResult.Primary || !await SaveTaskAsync(false)) return false;
             if (!_session.IsDirty) return true;

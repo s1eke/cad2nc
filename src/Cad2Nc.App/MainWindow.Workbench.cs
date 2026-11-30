@@ -17,6 +17,7 @@ public sealed partial class MainWindow
         var view = _session.CurrentView;
         var width = Root.ActualWidth;
         Root.RequestedTheme = view.Theme switch { "Light" => ElementTheme.Light, "Dark" => ElementTheme.Dark, _ => ElementTheme.Default };
+        ApplyTitleBarColors();
         var external = _session.IsNcDocument;
         var narrow = width is > 0 and < 900;
         var compact = width is >= 900 and < 1200;
@@ -116,7 +117,7 @@ public sealed partial class MainWindow
         ContourOrderToggle.IsChecked = _showToolpathOrder;
         ContourAllToggle.IsChecked = !_showToolpathOrder;
         ToolTipService.SetToolTip(ContourOrderToggle, _session.CanExport ? "查看本次有效刀路的加工顺序" : "生成有效刀路后查看加工顺序");
-        if (returnedFromOrder) ContourCount.Text = "刀路待更新 · 已返回全部轮廓";
+        if (returnedFromOrder) ContourCount.Text = "刀路待更新 │ 已返回全部轮廓";
         DiagnosticShortcut.Content = $"诊断 {_diagnosticGroups.Count}";
         RefreshContourSelection();
         SetPreviewFocus();
@@ -127,9 +128,9 @@ public sealed partial class MainWindow
             var layers = depths.Count;
             var list = depths.Count <= 8 ? $"\n层位 Z：{string.Join("、", depths.Select(z => z.ToString("0.###")))}" : "";
             var passText = layers > 1
-                ? config.Machining.LeaveSkin > 0 ? $"留皮 {config.Machining.LeaveSkin:0.###} mm · {layers} 遍" : $"分层 {layers} 遍"
+                ? config.Machining.LeaveSkin > 0 ? $"留皮 {config.Machining.LeaveSkin:0.###} mm │ {layers} 遍" : $"分层 {layers} 遍"
                 : "单次最终深度";
-            DepthSummary.Text = $"切入 {config.SurfaceZ - config.Machining.CuttingDepth:0.###} mm · {passText} · 安全 Z 高出板面 {config.Machining.SafeZ - config.SurfaceZ:0.###} mm" + list;
+            DepthSummary.Text = $"切入 {config.SurfaceZ - config.Machining.CuttingDepth:0.###} mm │ {passText} │ 安全 Z 高出板面 {config.Machining.SafeZ - config.SurfaceZ:0.###} mm" + list;
             SafeDepthLabel.Text = $"安全 Z {config.Machining.SafeZ:0.###} mm";
             SurfaceDepthLabel.Text = $"板面 Z {config.SurfaceZ:0.###} mm";
             TargetDepthLabel.Text = $"目标 Z {config.Machining.CuttingDepth:0.###} mm";
@@ -145,7 +146,7 @@ public sealed partial class MainWindow
     {
         if (SelectedContourHeading is null || _refiltering) return;
         var selected = ContourList.SelectedItems.OfType<ContourRow>().ToArray();
-        ContourSelectionSummary.Text = $"选中 {selected.Length} · 加工 {_session.Contours.Count(c => c.IsIncluded)} / {_session.Contours.Count}";
+        ContourSelectionSummary.Text = $"选中 {selected.Length} │ 加工 {_session.Contours.Count(c => c.IsIncluded)} / {_session.Contours.Count}";
         IncludeVisibleMenu.Text = $"加工当前显示的 {_filteredContours.Count} 个轮廓";
         ExcludeVisibleMenu.Text = $"不加工当前显示的 {_filteredContours.Count} 个轮廓";
         IncludeVisibleMenu.IsEnabled = ExcludeVisibleMenu.IsEnabled = _filteredContours.Count > 0;
@@ -153,11 +154,11 @@ public sealed partial class MainWindow
         InsideSelectedMenu.Text = $"选中 {selected.Length} 项设为内侧孔";
         OutsideSelectedMenu.IsEnabled = InsideSelectedMenu.IsEnabled = SelectedOutsideButton.IsEnabled = SelectedInsideButton.IsEnabled = selected.Length > 0;
         ContourSelectionDetails.Visibility = selected.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        SelectedContourHeading.Text = selected.Length == 1 ? $"选中轮廓 · {selected[0].Id}" : $"选中 {selected.Length} 个轮廓";
+        SelectedContourHeading.Text = selected.Length == 1 ? $"选中轮廓 │ {selected[0].Id}" : $"选中 {selected.Length} 个轮廓";
         var outside = selected.Length > 0 && selected.All(c => c.Side == CutSide.Outside);
         var inside = selected.Length > 0 && selected.All(c => c.Side == CutSide.Inside);
         SelectedOutsideButton.IsChecked = outside; SelectedInsideButton.IsChecked = inside;
-        SelectedSideSummary.Text = outside ? "外侧：保留轮廓内的零件" : inside ? "内侧：加工孔的内部" : "混合加工侧 · 选择一侧批量应用";
+        SelectedSideSummary.Text = outside ? "外侧：保留轮廓内的零件" : inside ? "内侧：加工孔的内部" : "混合加工侧 │ 选择一侧批量应用";
         SelectedSideDiagram.Visibility = outside || inside ? Visibility.Visible : Visibility.Collapsed;
         if (outside || inside) SelectedSideDiagram.Side = inside ? CutSide.Inside : CutSide.Outside;
     }

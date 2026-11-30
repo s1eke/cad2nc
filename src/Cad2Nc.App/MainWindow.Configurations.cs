@@ -1,8 +1,11 @@
 using System.Text;
 using Cad2Nc.Application;
 using Cad2Nc.Core;
+using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.Windows.Storage.Pickers;
 
 namespace Cad2Nc.App;
@@ -36,9 +39,9 @@ public sealed partial class MainWindow
         if (HasReusableConfigurationErrors) { ParameterResultText.Text = "请先修正参数中的错误，再查看加工结果。"; return; }
         var passes = NcGenerator.DepthPasses(c).Count;
         var passText = passes > 1
-            ? c.Machining.LeaveSkin > 0 ? $"留皮 {c.Machining.LeaveSkin:0.###} mm · {passes} 遍" : $"分层 {passes} 遍"
+            ? c.Machining.LeaveSkin > 0 ? $"留皮 {c.Machining.LeaveSkin:0.###} mm │ {passes} 遍" : $"分层 {passes} 遍"
             : "单次最终深度";
-        ParameterResultText.Text = $"切入 {c.SurfaceZ - c.Machining.CuttingDepth:0.###} mm · {passText} · 安全 Z 高出板面 {c.Machining.SafeZ - c.SurfaceZ:0.###} mm";
+        ParameterResultText.Text = $"切入 {c.SurfaceZ - c.Machining.CuttingDepth:0.###} mm │ {passText} │ 安全 Z 高出板面 {c.Machining.SafeZ - c.SurfaceZ:0.###} mm";
     }
 
     private void FollowTool_Changed(object sender, RoutedEventArgs e)
@@ -63,28 +66,97 @@ public sealed partial class MainWindow
     private bool HasReusableConfigurationErrors => _session.Config.GetValidationErrors().Count > 0 ||
         _session.ValidationErrors.Keys.Any(key => key is not ("SheetContourId" or "ManualOrigin" or "ManualOriginX" or "ManualOriginY"));
 
-    private static ScrollViewer ConfigurationPreview(ConversionConfig current, ConversionConfig candidate, string introduction)
+    private static ScrollViewer ConfigurationPreview(ConversionConfig current, ConversionConfig candidate, string introduction, ElementTheme theme)
     {
-        var list = new StackPanel { Spacing = 12, MaxWidth = 620 };
-        list.Children.Add(new TextBlock { Text = introduction, FontSize = 14, TextWrapping = TextWrapping.Wrap });
-        list.Children.Add(new TextBlock
+        var dark = theme == ElementTheme.Dark;
+        var resources = Microsoft.UI.Xaml.Application.Current.Resources;
+        var ruleBrush = new SolidColorBrush(dark ? ColorHelper.FromArgb(255, 0x35, 0x35, 0x35) : ColorHelper.FromArgb(255, 0xD9, 0xD9, 0xD6));
+        var traceBrush = new SolidColorBrush(dark ? ColorHelper.FromArgb(255, 0xFF, 0xFA, 0x00) : ColorHelper.FromArgb(255, 0x16, 0x16, 0x16));
+        var paperBrush = new SolidColorBrush(dark ? ColorHelper.FromArgb(255, 0x19, 0x19, 0x19) : ColorHelper.FromArgb(255, 0xF4, 0xF4, 0xF2));
+        var signalBrush = new SolidColorBrush(ColorHelper.FromArgb(255, 0xFF, 0xFA, 0x00));
+        var onSignalBrush = new SolidColorBrush(ColorHelper.FromArgb(255, 0x16, 0x16, 0x16));
+
+        var list = new StackPanel { Spacing = 10, MaxWidth = 620 };
+        var introBlock = new TextBlock { Text = introduction, FontSize = 13.5, TextWrapping = TextWrapping.Wrap };
+        if (resources.TryGetValue("EfBodyStyle", out var bs) && bs is Style bodyStyle) introBlock.Style = bodyStyle;
+        list.Children.Add(introBlock);
+
+        var currentSummary = EffectiveMachiningSummary(current);
+        var candidateSummary = EffectiveMachiningSummary(candidate);
+        var summaryChanged = currentSummary != candidateSummary;
+        var summaryStack = new StackPanel { Spacing = 4 };
+        summaryStack.Children.Add(new TextBlock
         {
-            Text = $"有效加工策略\n当前：{EffectiveMachiningSummary(current)}\n导入：{EffectiveMachiningSummary(candidate)}",
-            FontSize = 14,
-            TextWrapping = TextWrapping.Wrap,
-            FontWeight = EffectiveMachiningSummary(current) == EffectiveMachiningSummary(candidate)
-                ? Microsoft.UI.Text.FontWeights.Normal
-                : Microsoft.UI.Text.FontWeights.SemiBold
+            Text = "有效加工策略",
+            FontSize = 12,
+            FontWeight = Microsoft.UI.Text.FontWeights.Bold
         });
+        summaryStack.Children.Add(new TextBlock
+        {
+            Text = $"当前：{currentSummary}\n导入：{candidateSummary}",
+            FontSize = 13,
+            TextWrapping = TextWrapping.Wrap,
+            FontWeight = summaryChanged ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal
+        });
+        list.Children.Add(new Border
+        {
+            Child = summaryStack,
+            Background = paperBrush,
+            BorderBrush = traceBrush,
+            BorderThickness = new Thickness(3, 1, 1, 1),
+            CornerRadius = new CornerRadius(0),
+            Padding = new Thickness(12, 8, 12, 8)
+        });
+
+        var rowsStack = new StackPanel { Spacing = 0 };
         foreach (var row in ParameterConfigurationStorage.Compare(current, candidate))
         {
-            list.Children.Add(new TextBlock
+            var rowContent = new StackPanel { Spacing = 3 };
+            var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            header.Children.Add(new TextBlock
             {
-                Text = $"{row.Label}{(row.IsChanged ? "（有变化）" : "")}\n{row.CurrentValue}  →  {row.ImportedValue}",
-                FontSize = 14, TextWrapping = TextWrapping.Wrap,
+                Text = row.Label,
+                FontSize = 12.5,
+                FontWeight = row.IsChanged ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            if (row.IsChanged)
+            {
+                header.Children.Add(new Border
+                {
+                    Background = signalBrush,
+                    CornerRadius = new CornerRadius(0),
+                    Padding = new Thickness(5, 1, 5, 1),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock
+                    {
+                        Text = "已变更",
+                        FontSize = 10.5,
+                        FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                        Foreground = onSignalBrush
+                    }
+                });
+            }
+            rowContent.Children.Add(header);
+            var valueText = new TextBlock
+            {
+                Text = $"{row.CurrentValue}  →  {row.ImportedValue}",
+                FontSize = 12.5,
+                TextWrapping = TextWrapping.Wrap,
                 FontWeight = row.IsChanged ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal
+            };
+            Typography.SetNumeralAlignment(valueText, FontNumeralAlignment.Tabular);
+            rowContent.Children.Add(valueText);
+            rowsStack.Children.Add(new Border
+            {
+                Child = rowContent,
+                BorderBrush = ruleBrush,
+                BorderThickness = new Thickness(0, 0, 0, 1),
+                CornerRadius = new CornerRadius(0),
+                Padding = new Thickness(0, 8, 0, 8)
             });
         }
+        list.Children.Add(rowsStack);
         return new ScrollViewer { Content = list, MaxHeight = 480, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     }
 
@@ -93,7 +165,7 @@ public sealed partial class MainWindow
         var valid = config.GetValidationErrors().Count == 0;
         var passes = valid ? NcGenerator.DepthPasses(config).Count : 0;
         return valid
-            ? passes > 1 ? config.Machining.LeaveSkin > 0 ? $"留皮 {config.Machining.LeaveSkin:0.###} mm · {passes} 遍" : $"分层 {passes} 遍"
+            ? passes > 1 ? config.Machining.LeaveSkin > 0 ? $"留皮 {config.Machining.LeaveSkin:0.###} mm │ {passes} 遍" : $"分层 {passes} 遍"
                 : "单次最终深度"
             : "加工遍数待修正";
     }
@@ -108,12 +180,21 @@ public sealed partial class MainWindow
             var preset = await Task.Run(() => ParameterConfigurationStorage.Read(path));
             if (_closingApproved || _dialogOpen || IsConfigurationEditBlocked(ignoreSettingsPending: fromSettingsAction)) return;
             var revision = _session.Revision;
+            var resources = Microsoft.UI.Xaml.Application.Current.Resources;
             var dialog = new ContentDialog
             {
-                XamlRoot = Root.XamlRoot, Title = "导入参数配置：" + preset.Name,
-                Content = ConfigurationPreview(_session.Config, preset.Config, "核对下列参数。左边是当前值，右边是导入值。应用后需要重新生成刀路，可使用撤销恢复。"),
-                PrimaryButtonText = "应用到当前任务", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close
+                XamlRoot = Root.XamlRoot,
+                RequestedTheme = Root.ActualTheme,
+                Title = "导入参数配置 │ " + preset.Name,
+                Content = ConfigurationPreview(_session.Config, preset.Config, "核对下列参数。左边是当前值，右边是导入值。应用后需要重新生成刀路，可使用撤销恢复。", Root.ActualTheme),
+                PrimaryButtonText = "应用到当前任务",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Close
             };
+            if (resources.TryGetValue("EfPrimaryButtonStyle", out var primaryStyleObj) && primaryStyleObj is Style primaryStyle)
+                dialog.PrimaryButtonStyle = primaryStyle;
+            if (resources.TryGetValue("EfSecondaryButtonStyle", out var secondaryStyleObj) && secondaryStyleObj is Style secondaryStyle)
+                dialog.CloseButtonStyle = secondaryStyle;
             _dialogOpen = true;
             ContentDialogResult result;
             try { result = await dialog.ShowAsync(); }

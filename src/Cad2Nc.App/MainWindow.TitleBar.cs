@@ -1,3 +1,4 @@
+using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -20,6 +21,7 @@ public sealed partial class MainWindow
     {
         ExtendsContentIntoTitleBar = true;
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+        ApplyTitleBarColors();
         // SetTitleBar(UIElement) also owns the caption rectangles. Use a single
         // explicit region owner so XAML layout cannot replace these drag regions.
         ShellHeader.Loaded += TitleBar_Loaded;
@@ -37,6 +39,20 @@ public sealed partial class MainWindow
             MainCommands.DynamicOverflowItemsChanging -= MainCommands_DynamicOverflowItemsChanging;
             if (_titleBarXamlRoot is not null) _titleBarXamlRoot.Changed -= TitleBarRoot_Changed;
         };
+    }
+
+    private void ApplyTitleBarColors()
+    {
+        // ShellHeader stays permanent dark Carbon Ink (#161616) in both Light and Dark themes.
+        var titleBar = AppWindow.TitleBar;
+        titleBar.ButtonBackgroundColor = Colors.Transparent;
+        titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
+        titleBar.ButtonForegroundColor = ColorHelper.FromArgb(255, 0xED, 0xED, 0xED);
+        titleBar.ButtonInactiveForegroundColor = ColorHelper.FromArgb(255, 0x73, 0x73, 0x73);
+        titleBar.ButtonHoverBackgroundColor = ColorHelper.FromArgb(255, 0x2E, 0x2E, 0x2E);
+        titleBar.ButtonHoverForegroundColor = ColorHelper.FromArgb(255, 0xFF, 0xFA, 0x00);
+        titleBar.ButtonPressedBackgroundColor = ColorHelper.FromArgb(255, 0xFF, 0xFA, 0x00);
+        titleBar.ButtonPressedForegroundColor = ColorHelper.FromArgb(255, 0x16, 0x16, 0x16);
     }
 
     private void TitleBar_Loaded(object sender, RoutedEventArgs args)

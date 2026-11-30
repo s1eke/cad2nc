@@ -20,7 +20,8 @@ public sealed class ContourThumbnail : UserControl
     private readonly ShapePath _shape = new()
     {
         StrokeThickness = 1.5,
-        StrokeLineJoin = PenLineJoin.Round,
+        StrokeLineJoin = PenLineJoin.Miter,
+        StrokeMiterLimit = 4,
         Stretch = Stretch.None,
         IsHitTestVisible = false
     };
@@ -40,14 +41,38 @@ public sealed class ContourThumbnail : UserControl
         Width = Height = ContourThumbnailGeometry.Size;
         IsTabStop = false;
         IsHitTestVisible = false;
-        var background = new Border { CornerRadius = new CornerRadius(7), Child = _shape };
-        Content = background;
+
+        var frame = new Border
+        {
+            CornerRadius = new CornerRadius(0),
+            BorderThickness = new Thickness(1),
+            IsHitTestVisible = false
+        };
+
+        var root = new Grid
+        {
+            Width = ContourThumbnailGeometry.Size,
+            Height = ContourThumbnailGeometry.Size,
+            IsHitTestVisible = false
+        };
+        root.Children.Add(frame);
+        root.Children.Add(_shape);
+        Content = root;
+
         void ApplyPalette()
         {
             var dark = ActualTheme == ElementTheme.Dark;
-            background.Background = new SolidColorBrush(dark ? Color.FromArgb(255, 42, 54, 67) : Color.FromArgb(255, 237, 242, 246));
-            _shape.Stroke = new SolidColorBrush(dark ? Color.FromArgb(255, 163, 198, 220) : Color.FromArgb(255, 61, 99, 128));
+            frame.Background = new SolidColorBrush(dark
+                ? Color.FromArgb(0xFF, 0x19, 0x19, 0x19)
+                : Color.FromArgb(0xFF, 0xF4, 0xF4, 0xF2));
+            frame.BorderBrush = new SolidColorBrush(dark
+                ? Color.FromArgb(0xFF, 0x35, 0x35, 0x35)
+                : Color.FromArgb(0xFF, 0xD9, 0xD9, 0xD6));
+            _shape.Stroke = new SolidColorBrush(dark
+                ? Color.FromArgb(0xFF, 0xED, 0xED, 0xED)
+                : Color.FromArgb(0xFF, 0x16, 0x16, 0x16));
         }
+
         ActualThemeChanged += (_, _) => ApplyPalette();
         ApplyPalette();
     }
