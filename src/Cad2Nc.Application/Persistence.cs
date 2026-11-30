@@ -314,6 +314,7 @@ public sealed class UserStore
         set => ncReviewWidth = double.IsFinite(value) ? Math.Clamp(value, 360, 800) : 480;
     }
     public string Theme { get; set; } = "Default";
+    public bool AdvancedMode { get; set; }
     public string? TaskDirectoryOverride { get; private set; }
     public string? NcDirectoryOverride { get; private set; }
     public string TaskDirectory => TaskDirectoryOverride ?? defaultTaskDirectory;
@@ -356,6 +357,7 @@ public sealed class UserStore
                 LastView = (ReadSetting<ViewState>(root, "lastView") ?? new()).Sanitize();
                 NcReviewWidth = ReadSetting<double?>(root, "ncReviewWidth") ?? 480;
                 Theme = (LastView with { Theme = ReadSetting<string>(root, "theme") ?? "Default" }).Sanitize().Theme;
+                AdvancedMode = ReadSetting<bool?>(root, "advancedMode") ?? false;
                 if (TryGetSetting(root, "presets", out var savedPresets) && savedPresets.ValueKind == JsonValueKind.Array)
                 {
                     var validPresets = new List<ParameterPreset>();
@@ -390,7 +392,7 @@ public sealed class UserStore
                 return;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or ArgumentException or NullReferenceException or InvalidDataException)
-            { LoadWarning = "上次设置无法读取，已恢复默认参数；原设置文件保留。"; LastConfig = new(); StartupConfig = ConfigurationDefaults.Lnc(); LastView = new(); NcReviewWidth = 480; Theme = "Default"; TaskDirectoryOverride = null; NcDirectoryOverride = null; presets.Clear(); presets.Add(DefaultPreset); RecentTasks.Clear(); return; }
+            { LoadWarning = "上次设置无法读取，已恢复默认参数；原设置文件保留。"; LastConfig = new(); StartupConfig = ConfigurationDefaults.Lnc(); LastView = new(); NcReviewWidth = 480; Theme = "Default"; AdvancedMode = false; TaskDirectoryOverride = null; NcDirectoryOverride = null; presets.Clear(); presets.Add(DefaultPreset); RecentTasks.Clear(); return; }
         }
     }
 
@@ -458,7 +460,7 @@ public sealed class UserStore
         var config = LastConfig is not null && LastConfig.GetValidationErrors().Count == 0 ? LastConfig : ConfigurationDefaults.Lnc();
         var view = (LastView ?? new ViewState()).Sanitize();
         var data = new SettingsData(1, config, view, Theme,
-            (candidatePresets ?? presets.Where(p => !p.IsBuiltIn).ToArray()).ToArray(), RecentTasks.ToArray(), taskDirectory, ncDirectory, NcReviewWidth, startupConfig ?? StartupConfig);
+            (candidatePresets ?? presets.Where(p => !p.IsBuiltIn).ToArray()).ToArray(), RecentTasks.ToArray(), taskDirectory, ncDirectory, NcReviewWidth, startupConfig ?? StartupConfig, AdvancedMode);
         AtomicFile.WriteText(SettingsPath, JsonSerializer.Serialize(data, TaskStorage.JsonOptions), new UTF8Encoding(false));
     }
 
@@ -494,5 +496,5 @@ public sealed class UserStore
     }
     private sealed record SettingsData(int SchemaVersion, ConversionConfig LastConfig, ViewState LastView,
         string Theme, ParameterPreset[] Presets, string[] RecentTasks, string? TaskDirectory = null, string? NcDirectory = null,
-        double NcReviewWidth = 480, ConversionConfig? StartupConfig = null);
+        double NcReviewWidth = 480, ConversionConfig? StartupConfig = null, bool AdvancedMode = false);
 }

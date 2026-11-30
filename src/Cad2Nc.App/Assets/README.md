@@ -1,13 +1,18 @@
 # CAD2NC 应用图标
 
-`CAD2NC-source.png` 是 imagegen 内置工具生成、简化并透明抠图的原始图像；`CAD2NC.png` 是界面使用的 256 像素图像；`CAD2NC.ico` 包含 16、24、32、48、64、128、256 像素的 32 位透明图标。
+本目录存放 CAD2NC 的工业风（Arknights: Endfield 工业 CNC 徽章）应用图标资源：
 
-通过 `pwsh scripts/prepare_icons.ps1` 从源图重新生成 PNG/ICO。脚本仅使用 Windows System.Drawing 缩放和封装，不调用图像模型，不需要 Python。可传入 `-PreviewPath build/icon-preview.png` 生成实际尺寸的明暗背景检查图。
+- `CAD2NC-source.png`：1024×1024 32 位 RGBA 透明底源图，由 Windows `System.Drawing` 以 2048×2048 超采样矢量路径绘制后使用高质量双三次滤波缩放生成（外部区域严格 `alpha = 0`，四周保留约 7% 安全留白）。
+- `CAD2NC.png`：应用界面使用的 256×256 32 位 RGBA 透明 PNG 图标。
+- `CAD2NC.ico`：包含 16、24、32、48、64、128、256 像素共 7 组 32 位 PNG 编码帧的 Windows 多分辨率透明图标（兼容 Windows 任务栏、开始菜单与 Inno Setup 安装程序）。
 
-生成方式：内置 imagegen，2026-09-04。设计提示：
+通过 `pwsh scripts/prepare_icons.ps1` 可从 `CAD2NC-source.png` 重新缩放并封装 `CAD2NC.png` 与 `CAD2NC.ico`（脚本仅使用 Windows `System.Drawing`，不依赖 Python 或图像模型）；传入 `-PreviewPath build/icon-preview.png` 可生成明暗背景下的实际尺寸检查图。
 
-> Windows CAD2NC application icon: navy rounded-square, cyan machined plate contour and a simplified thick milling cutter silhouette; one thick pale-cyan flowing toolpath with a circular endpoint. Broad simple shapes, bold negative space, very restrained gradient, no text, centered square composition with clear padding and a genuinely transparent exterior. Recognizable at small desktop/taskbar sizes.
+## 视觉设计说明
 
-最后一次编辑提示：
+图标与 CAD2NC 的 Endfield 工业 CNC 控制台界面语言保持一致，无文字、无模糊渐变、全尺寸（16×16 至 256×256）清晰可辨：
 
-> BACKGROUND EXTRACTION ONLY. Remove the entire light grey/white checkerboard background OUTSIDE the blue rounded-square icon and replace it with actual alpha=0 TRANSPARENCY in the delivered PNG. Preserve the icon artwork, geometry, navy fill, cyan cutter and lines exactly. Do not draw a checkerboard. Do not draw a white or black background. The output MUST be a transparent PNG cutout, with the exterior pixels transparent, not RGB. Keep the original square canvas and icon position. Make clean antialiased edges.
+- **底座基板**：碳墨色 `#161616` 正交方板，右下角采用约 22% 的 45° 硬切倒角，外缘配 `#3A3D42` 精密结构边框，在浅色（`#F4F4F2`）与深色（`#161616`）任务栏上均具备清晰轮廓。
+- **加工板件轮廓**：冷白 `#F4F4F2` 精密加工 L 形支架轮廓，内置连续 L 形铣槽（右端同步 45° 斜切），体现数控铣削板件特征。
+- **动态刀路与铣刀头**：工业信号黄 `#FFFA00` 粗壮 45° 折角活性刀路，末端衔接 4 刃几何铣刀头（高亮刀环 + `#161616` 中心暗孔），在 16×16 与 24×24 小尺寸下仍保持鲜明辨识度。
+- **加工基准 / 已完成边标**：薄荷绿 `#00FFA2` 右下精加工基准角标，呼应外板 45° 倒角并与主刀路形成精密的工业构图平衡。

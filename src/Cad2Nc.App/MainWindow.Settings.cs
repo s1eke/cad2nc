@@ -14,7 +14,7 @@ namespace Cad2Nc.App;
 public sealed partial class MainWindow
 {
     private bool _settingsInitialized, _syncingSettings, _settingsActionPending;
-    private ComboBox? _settingsTheme;
+    private ComboBox? _settingsTheme, _settingsWorkMode;
     private TextBlock? _settingsTaskDirectory, _settingsNcDirectory, _settingsError, _settingsParameterHint, _settingsStartupSummary;
     private readonly List<Control> _settingsPreferenceControls = [];
     private readonly Dictionary<string, Button> _settingsParameterButtons = [];
@@ -28,6 +28,7 @@ public sealed partial class MainWindow
         try
         {
             _settingsTheme!.SelectedIndex = _session.Store.Theme switch { "Light" => 1, "Dark" => 2, _ => 0 };
+            _settingsWorkMode!.SelectedIndex = _session.Store.AdvancedMode ? 1 : 0;
             _settingsTaskDirectory!.Text = _session.Store.TaskDirectory;
             _settingsNcDirectory!.Text = _session.Store.NcDirectory;
             foreach (var control in _settingsPreferenceControls) control.IsEnabled = !SettingsActionBlocked;
@@ -88,6 +89,19 @@ public sealed partial class MainWindow
         _settingsTheme.SelectionChanged += SettingsTheme_Changed;
         _settingsPreferenceControls.Add(_settingsTheme);
         appearance.Children.Add(_settingsTheme);
+
+        _settingsWorkMode = new ComboBox
+        {
+            Header = "工作模式",
+            ItemsSource = new[] { "简单模式（默认）", "高级模式" },
+            MinHeight = 36,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        AutomationProperties.SetAutomationId(_settingsWorkMode, "SettingsWorkMode");
+        AutomationProperties.SetName(_settingsWorkMode, "工作模式");
+        _settingsWorkMode.SelectionChanged += SettingsWorkMode_Changed;
+        _settingsPreferenceControls.Add(_settingsWorkMode);
+        appearance.Children.Add(_settingsWorkMode);
 
         var files = AddSettingsCard("02", "STORAGE", "文件保存");
         AddSettingsDirectory(files, "默认任务文件夹", false);
@@ -318,6 +332,29 @@ public sealed partial class MainWindow
         catch (Exception error)
         {
             _session.Store.Theme = previous;
+            ReportSettingsError(error.Message);
+        }
+        finally { RefreshSettings(); QueueRefresh(); }
+    }
+
+    private void SettingsWorkMode_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingSettings || _settingsWorkMode is null) return;
+        if (SettingsActionBlocked) { RefreshSettings(); return; }
+        var previous = _session.Store.AdvancedMode;
+        var selected = _settingsWorkMode.SelectedIndex == 1;
+        if (selected == previous) return;
+        try
+        {
+            _session.Store.AdvancedMode = selected;
+            _session.Store.Save();
+            _narrowPanel = null;
+            _shownConfig = null;
+            ClearSettingsError();
+        }
+        catch (Exception error)
+        {
+            _session.Store.AdvancedMode = previous;
             ReportSettingsError(error.Message);
         }
         finally { RefreshSettings(); QueueRefresh(); }

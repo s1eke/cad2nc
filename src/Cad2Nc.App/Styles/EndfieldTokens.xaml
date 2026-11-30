@@ -165,6 +165,9 @@
             <SolidColorBrush x:Key="EfPrimaryHoverBgBrush" Color="#FFFFFA00" />
             <SolidColorBrush x:Key="EfPrimaryHoverFgBrush" Color="#FF161616" />
             <SolidColorBrush x:Key="EfPrimaryHoverBorderBrush" Color="#FF161616" />
+            <SolidColorBrush x:Key="EfHeroCtaBorderBrush" Color="#FF161616" />
+            <SolidColorBrush x:Key="EfHeroCtaHoverBgBrush" Color="#FF161616" />
+            <SolidColorBrush x:Key="EfHeroCtaHoverFgBrush" Color="#FFFFFFFF" />
             <SolidColorBrush x:Key="EfListHoverBgBrush" Color="#FFEAEAE6" />
             <SolidColorBrush x:Key="EfListSelectedBgBrush" Color="#FFF4F4F2" />
 
@@ -385,6 +388,9 @@
             <SolidColorBrush x:Key="EfPrimaryHoverBgBrush" Color="#FFFFFA00" />
             <SolidColorBrush x:Key="EfPrimaryHoverFgBrush" Color="#FF161616" />
             <SolidColorBrush x:Key="EfPrimaryHoverBorderBrush" Color="#FF161616" />
+            <SolidColorBrush x:Key="EfHeroCtaBorderBrush" Color="#FF161616" />
+            <SolidColorBrush x:Key="EfHeroCtaHoverBgBrush" Color="#FF161616" />
+            <SolidColorBrush x:Key="EfHeroCtaHoverFgBrush" Color="#FFFFFFFF" />
             <SolidColorBrush x:Key="EfListHoverBgBrush" Color="#FFEAEAE6" />
             <SolidColorBrush x:Key="EfListSelectedBgBrush" Color="#FFF4F4F2" />
 
@@ -605,6 +611,9 @@
             <SolidColorBrush x:Key="EfPrimaryHoverBgBrush" Color="#FFFFFFFF" />
             <SolidColorBrush x:Key="EfPrimaryHoverFgBrush" Color="#FF161616" />
             <SolidColorBrush x:Key="EfPrimaryHoverBorderBrush" Color="#FFFFFA00" />
+            <SolidColorBrush x:Key="EfHeroCtaBorderBrush" Color="#FFFFFA00" />
+            <SolidColorBrush x:Key="EfHeroCtaHoverBgBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="EfHeroCtaHoverFgBrush" Color="#FF161616" />
             <SolidColorBrush x:Key="EfListHoverBgBrush" Color="#FF262626" />
             <SolidColorBrush x:Key="EfListSelectedBgBrush" Color="#FF2A2A2A" />
 

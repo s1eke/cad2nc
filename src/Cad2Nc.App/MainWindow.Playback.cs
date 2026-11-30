@@ -47,7 +47,14 @@ public sealed partial class MainWindow
         if (e.PropertyName == nameof(_session.Playback.IsPlaying))
         {
             if (_session.Playback.IsPlaying)
-            { _playbackClock.Restart(); _lastPlaybackTick = TimeSpan.Zero; _playbackTimer?.Start(); }
+            {
+                _playbackClock.Restart(); _lastPlaybackTick = TimeSpan.Zero; _playbackTimer?.Start();
+                if (IsSimpleMode && !_session.IsNcDocument && !_simplePlaybackOpen)
+                {
+                    _simplePlaybackOpen = true;
+                    ApplyView();
+                }
+            }
             else StopPlaybackTimer();
             UpdatePlaybackUi();
         }
@@ -104,6 +111,11 @@ public sealed partial class MainWindow
         PlaybackSpeed.IsEnabled = ready;
         PlaybackButton.Content = playback.IsPlaying ? "暂停" : "播放";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PlaybackButton, playback.IsPlaying ? "暂停 NC" : "播放 NC");
+        if (SimpleHeroActionButton is not null && _session.IsNcDocument && !_session.IsBusy)
+        {
+            SimpleHeroActionButton.Content = playback.IsPlaying ? "暂停模拟" : "播放模拟";
+            SimpleHeroActionButton.IsEnabled = ready;
+        }
         _syncingPlayback = true;
         try { PlaybackProgress.Value = playback.Progress * 100; }
         finally { _syncingPlayback = false; }

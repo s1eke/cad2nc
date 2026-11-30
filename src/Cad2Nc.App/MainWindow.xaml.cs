@@ -49,8 +49,13 @@ public sealed partial class MainWindow : Window
     private IReadOnlyList<string>? _shownNc;
     private string? _presentedValidationField;
     private ScenePoint _displayOrigin;
+    private bool IsAdvancedMode => _session.Store.AdvancedMode;
+    private bool IsSimpleMode => !_session.Store.AdvancedMode;
+    private bool _syncingSimpleSelection;
     private readonly Dictionary<string, NumberBox> _numberBoxes;
+    private readonly Dictionary<string, NumberBox> _simpleNumberBoxes;
     private readonly HashSet<string> _pendingNumberBoxCommits = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _pendingSimpleNumberBoxCommits = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, string> FieldNames = new()
     {
         ["ToolNumber"] = "刀号", ["Diameter"] = "刀径", ["SpindleSpeed"] = "主轴转速",
@@ -82,23 +87,23 @@ public sealed partial class MainWindow : Window
             ["ParkX"] = ParkXBox, ["ParkY"] = ParkYBox, ["ParkZ"] = ParkZBox,
             ["ManualOriginX"] = ManualOriginXBox, ["ManualOriginY"] = ManualOriginYBox
         };
-        StepDownBox.NumberFormatter = new DecimalFormatter
+        _simpleNumberBoxes = new()
         {
-            IntegerDigits = 1,
-            FractionDigits = 1,
-            IsGrouped = false,
-            IsDecimalPointAlwaysDisplayed = true,
-            NumberRounder = new IncrementNumberRounder
-            {
-                Increment = 0.1,
-                RoundingAlgorithm = RoundingAlgorithm.RoundHalfAwayFromZero
-            }
+            ["BoardThickness"] = SimpleBoardThicknessBox,
+            ["CuttingDepth"] = SimpleCuttingDepthBox,
+            ["LeaveSkin"] = SimpleStepDownBox,
+            ["Diameter"] = SimpleDiameterBox
         };
+        StepDownBox.NumberFormatter = CreateTenthsFormatter();
+        SimpleStepDownBox.NumberFormatter = CreateTenthsFormatter();
         foreach (var box in _numberBoxes.Values)
+            box.LostFocus += Parameter_LostFocus;
+        foreach (var box in _simpleNumberBoxes.Values)
             box.LostFocus += Parameter_LostFocus;
         Root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(Root_PointerPressed), handledEventsToo: true);
         SetConfigurationSource(ConfigurationDefaults.Name(_session.Config.Machine.Profile) + " │ 启动参数", _session.Config);
         ContourList.ItemsSource = _filteredContours;
+        SimpleContourList.ItemsSource = _filteredContours;
         DiagnosticList.ItemsSource = _diagnosticGroups;
         ResultTabs.SelectedItem = DiagnosticTab;
         LayerFilter.Items.Add("全部图层"); LayerFilter.SelectedIndex = 0;
@@ -142,11 +147,24 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) => { StopPlaybackTimer(); _labelPrinter.Dispose(); _session.Dispose(); try { _session.Store.Save(); } catch (IOException) { } catch (UnauthorizedAccessException) { } Preview.ReleaseResources(); };
         AddAccelerator(VirtualKey.O, VirtualKeyModifiers.Control, async () => await OpenCadAsync());
         AddAccelerator(VirtualKey.S, VirtualKeyModifiers.Control, async () => await SaveTaskAsync(false));
-        AddAccelerator(VirtualKey.Z, VirtualKeyModifiers.Control, () => { if (!ConfigurationActionBlocked && _session.CanUndo) { _pendingNumberBoxCommits.Clear(); _shownConfig = null; _session.Undo(); } return Task.CompletedTask; });
-        AddAccelerator(VirtualKey.Y, VirtualKeyModifiers.Control, () => { if (!ConfigurationActionBlocked && _session.CanRedo) { _pendingNumberBoxCommits.Clear(); _shownConfig = null; _session.Redo(); } return Task.CompletedTask; });
+        AddAccelerator(VirtualKey.Z, VirtualKeyModifiers.Control, () => { if (!ConfigurationActionBlocked && _session.CanUndo) { _pendingNumberBoxCommits.Clear(); _pendingSimpleNumberBoxCommits.Clear(); _shownConfig = null; _session.Undo(); } return Task.CompletedTask; });
+        AddAccelerator(VirtualKey.Y, VirtualKeyModifiers.Control, () => { if (!ConfigurationActionBlocked && _session.CanRedo) { _pendingNumberBoxCommits.Clear(); _pendingSimpleNumberBoxCommits.Clear(); _shownConfig = null; _session.Redo(); } return Task.CompletedTask; });
         AddAccelerator(VirtualKey.F5, VirtualKeyModifiers.None, GenerateAsync);
         SyncParameters(); ApplyView(); _syncing = false; Refresh();
     }
+
+    private static DecimalFormatter CreateTenthsFormatter() => new()
+    {
+        IntegerDigits = 1,
+        FractionDigits = 1,
+        IsGrouped = false,
+        IsDecimalPointAlwaysDisplayed = true,
+        NumberRounder = new IncrementNumberRounder
+        {
+            Increment = 0.1,
+            RoundingAlgorithm = RoundingAlgorithm.RoundHalfAwayFromZero
+        }
+    };
 
     internal void HandleActivation(FileOpenRequest request)
     {
@@ -201,7 +219,7 @@ public sealed partial class MainWindow : Window
             if (documentChanged)
             {
                 _shownDocument = _session.Document;
-                if (_session.Document is not null) { _page = AppPage.Workbench; _showResults = false; _resultsExpanded = false; _showToolpathOrder = false; _inspectionPanelOverride = null; _narrowPanel = null; _fitSceneAfterLayout = !_session.CurrentView.HasViewport; }
+                if (_session.Document is not null) { _page = AppPage.Workbench; _showResults = false; _resultsExpanded = false; _showToolpathOrder = false; _simplePlaybackOpen = false; _inspectionPanelOverride = null; _narrowPanel = null; _fitSceneAfterLayout = !_session.CurrentView.HasViewport; }
                 LayerFilter.Items.Clear(); LayerFilter.Items.Add("全部图层");
                 foreach (var layer in _session.Contours.Select(c => c.Layer).Distinct().Order()) LayerFilter.Items.Add(layer);
                 LayerFilter.SelectedIndex = 0; ContourSearch.Text = "";
@@ -232,9 +250,12 @@ public sealed partial class MainWindow : Window
             ApplyPrimaryCommand(ui.PrimaryCommand);
             var workbenchVisibility = _page == AppPage.Workbench ? Visibility.Visible : Visibility.Collapsed;
             var editingVisibility = _page == AppPage.Workbench && !_session.IsNcDocument ? Visibility.Visible : Visibility.Collapsed;
+            var advancedEditingVisibility = _page == AppPage.Workbench && !_session.IsNcDocument && IsAdvancedMode ? Visibility.Visible : Visibility.Collapsed;
             OpenCadButton.Visibility = workbenchVisibility;
-            GenerateButton.Visibility = SaveButton.Visibility = SaveAsButton.Visibility = ExportAsButton.Visibility = BatchExportButton.Visibility = UndoButton.Visibility = RedoButton.Visibility = PrintLabelButton.Visibility = editingVisibility;
-            ExportButton.Visibility = editingVisibility;
+            OpenCadButton.Label = IsSimpleMode ? "打开图纸" : "打开文件";
+            SaveButton.Visibility = SaveAsButton.Visibility = ExportAsButton.Visibility = BatchExportButton.Visibility = UndoButton.Visibility = RedoButton.Visibility = editingVisibility;
+            MainCommandsSeparator.Visibility = GenerateButton.Visibility = ExportButton.Visibility = PrintLabelButton.Visibility = advancedEditingVisibility;
+            UpdateModeChrome();
             GenerateButton.IsEnabled = _session.CanGenerate && !ConfigurationActionBlocked;
             ExportButton.IsEnabled = _session.CanExport && !ConfigurationActionBlocked;
             ExportAsButton.IsEnabled = ExportButton.IsEnabled;
@@ -544,12 +565,21 @@ public sealed partial class MainWindow : Window
                 // Restore invalid numeric edits with their error when undoing or redoing.
                 // Avoid replacing text that the NumberBox is still parsing in the current edit.
                 if (!_invalidNumberFields.Contains(pair.Key) || !pair.Value.Value.Equals(rejected)) pair.Value.Value = rejected;
+                if (_simpleNumberBoxes.TryGetValue(pair.Key, out var simpleBox) &&
+                    (!_invalidNumberFields.Contains(pair.Key) || !simpleBox.Value.Equals(rejected)))
+                    simpleBox.Value = rejected;
                 _invalidNumberFields.Add(pair.Key);
                 if (pair.Key == "LengthOffset") _followTool = false;
             }
             else if (_invalidNumberFields.Remove(pair.Key)) _shownConfig = null;
         }
-        void SetNumber(string key, double value) { if (!_invalidNumberFields.Contains(key)) _numberBoxes[key].Value = value; }
+        void SetNumber(string key, double value)
+        {
+            if (_invalidNumberFields.Contains(key)) return;
+            if (!_numberBoxes[key].Value.Equals(value)) _numberBoxes[key].Value = value;
+            if (_simpleNumberBoxes.TryGetValue(key, out var simpleBox) && !simpleBox.Value.Equals(value))
+                simpleBox.Value = value;
+        }
         if (_shownConfig != c)
         {
             _shownConfig = c;
@@ -561,13 +591,30 @@ public sealed partial class MainWindow : Window
             SetNumber("SpindleSpeed", c.Machining.SpindleSpeed); SetNumber("CuttingFeed", c.Machining.CuttingFeed);
             SetNumber("CuttingDepth", c.Machining.CuttingDepth); SetNumber("EdgeAllowance", c.Machining.EdgeAllowance);
             SetNumber("SafeZ", c.Machining.SafeZ); SetNumber("PlungeFeed", c.Machining.PlungeFeed); SetNumber("LeaveSkin", c.Machining.LeaveSkin);
+            SetNumber("BoardThickness", c.Machining.BoardThickness);
             CutDirectionBox.SelectedIndex = c.Machining.CutDirection == CutDirection.Counterclockwise ? 0 : 1;
         }
         SyncMachineParameters();
+        // Keep Simple Mode core parameter controls always mirrored to current config & enabled state.
+        SimpleMachineProfileBox.SelectedIndex = c.Machine.Profile == MachineProfile.LncRouter ? 0 : 1;
+        SetNumber("BoardThickness", c.Machining.BoardThickness);
+        SetNumber("CuttingDepth", c.Machining.CuttingDepth);
+        SetNumber("LeaveSkin", c.Machining.LeaveSkin);
+        SetNumber("Diameter", c.Tool.Diameter);
+        var simpleParamsEnabled = !ConfigurationActionBlocked && !_session.IsNcDocument;
+        SimpleMachineProfileBox.IsEnabled = simpleParamsEnabled;
+        foreach (var box in _simpleNumberBoxes.Values)
+            box.IsEnabled = simpleParamsEnabled;
+
         var errors = _session.ValidationErrors;
         ValidationSummary.Text = string.Join("\n", errors.Select(p => $"{FieldNames.GetValueOrDefault(p.Key, p.Key)}：{p.Value}"));
         ValidationSummary.Visibility = errors.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         foreach (var pair in _numberBoxes)
+        {
+            pair.Value.Description = errors.TryGetValue(pair.Key, out var error) ? error : null;
+            ToolTipService.SetToolTip(pair.Value, error);
+        }
+        foreach (var pair in _simpleNumberBoxes)
         {
             pair.Value.Description = errors.TryGetValue(pair.Key, out var error) ? error : null;
             ToolTipService.SetToolTip(pair.Value, error);
@@ -580,16 +627,19 @@ public sealed partial class MainWindow : Window
     {
         if (_syncing || ConfigurationActionBlocked || sender.Tag is not string field) return;
         _pendingNumberBoxCommits.Remove(field);
+        _pendingSimpleNumberBoxCommits.Remove(field);
         CommitParameterValue(sender, field, args.NewValue);
     }
 
     private void Parameter_LostFocus(object sender, RoutedEventArgs e)
     {
         if (_syncing || ConfigurationActionBlocked || sender is not NumberBox box || box.Tag is not string field) return;
-        _pendingNumberBoxCommits.Add(field);
+        var isSimpleBox = _simpleNumberBoxes.TryGetValue(field, out var mappedSimple) && ReferenceEquals(mappedSimple, box);
+        var pendingSet = isSimpleBox ? _pendingSimpleNumberBoxCommits : _pendingNumberBoxCommits;
+        pendingSet.Add(field);
         // NumberBox evaluates its text as focus changes. Defer one UI turn so the
         // commit sees the parsed value even when the user leaves by clicking elsewhere.
-        DispatcherQueue.TryEnqueue(() => CommitPendingNumberBox(box, field));
+        DispatcherQueue.TryEnqueue(() => CommitPendingNumberBox(box, field, pendingSet));
     }
 
     private void Root_PointerPressed(object sender, PointerRoutedEventArgs e)
@@ -605,8 +655,15 @@ public sealed partial class MainWindow : Window
             _pendingNumberBoxCommits.Add(field);
             // Blank panels and some headers do not take focus themselves. Commit on
             // the click so leaving any parameter editor has the same effect everywhere.
-            DispatcherQueue.TryEnqueue(() => CommitPendingNumberBox(box, field));
-            break;
+            DispatcherQueue.TryEnqueue(() => CommitPendingNumberBox(box, field, _pendingNumberBoxCommits));
+            return;
+        }
+        foreach (var (field, box) in _simpleNumberBoxes)
+        {
+            if (box.FocusState == FocusState.Unfocused || IsDescendantOf(source, box)) continue;
+            _pendingSimpleNumberBoxCommits.Add(field);
+            DispatcherQueue.TryEnqueue(() => CommitPendingNumberBox(box, field, _pendingSimpleNumberBoxCommits));
+            return;
         }
     }
 
@@ -615,24 +672,41 @@ public sealed partial class MainWindow : Window
         if (_syncing || ConfigurationActionBlocked) return;
         CommitToolType();
 
-        List<(string Field, NumberBox Box)> targets = [];
+        List<(string Field, NumberBox Box, HashSet<string> Pending)> targets = [];
         foreach (var (field, box) in _numberBoxes)
         {
             if (box.FocusState != FocusState.Unfocused)
                 _pendingNumberBoxCommits.Add(field);
             if (_pendingNumberBoxCommits.Contains(field))
-                targets.Add((field, box));
+                targets.Add((field, box, _pendingNumberBoxCommits));
         }
-        foreach (var (field, box) in targets)
-            CommitPendingNumberBox(box, field);
+        foreach (var (field, box) in _simpleNumberBoxes)
+        {
+            if (box.FocusState != FocusState.Unfocused)
+                _pendingSimpleNumberBoxCommits.Add(field);
+            if (_pendingSimpleNumberBoxCommits.Contains(field))
+                targets.Add((field, box, _pendingSimpleNumberBoxCommits));
+        }
+        foreach (var (field, box, pendingSet) in targets)
+            CommitPendingNumberBox(box, field, pendingSet);
     }
 
-    private void CommitPendingNumberBox(NumberBox box, string field)
+    private void CommitPendingNumberBox(NumberBox box, string field, HashSet<string> pendingSet)
     {
-        if (!_pendingNumberBoxCommits.Remove(field)) return;
+        if (!pendingSet.Remove(field)) return;
         if (_syncing || ConfigurationActionBlocked || !box.IsEnabled) return;
         var parsed = NumberInputNormalizer.ParseText(box.Text);
         CommitParameterValue(box, field, parsed);
+    }
+
+    private void SimpleMachineProfile_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncing || ConfigurationActionBlocked || SimpleMachineProfileBox.SelectedIndex < 0) return;
+        var profile = SimpleMachineProfileBox.SelectedIndex == 0 ? MachineProfile.LncRouter : MachineProfile.LegacyFanuc;
+        if (profile == _session.Config.Machine.Profile) return;
+        var config = ConfigurationDefaults.ForProfile(profile);
+        ApplyNamedConfiguration(new ParameterPreset(ConfigurationDefaults.Name(profile), config));
+        ShowNotice("机床内置参数已应用", "当前任务需重新生成刀路；可使用撤销恢复之前的参数。", InfoBarSeverity.Success);
     }
 
     private static bool IsDescendantOf(DependencyObject? source, DependencyObject ancestor)
@@ -731,6 +805,7 @@ public sealed partial class MainWindow : Window
             _filteredContours.Clear();
             foreach (var row in rows) _filteredContours.Add(row);
             foreach (var row in _filteredContours.Where(r => focused.Contains(r.Id))) ContourList.SelectedItems.Add(row);
+            MirrorListSelection(ContourList, SimpleContourList);
         }
         finally { _refiltering = false; }
         SetPreviewFocus();
@@ -740,6 +815,22 @@ public sealed partial class MainWindow : Window
         RefreshContourSelection();
     }
 
+    private void MirrorListSelection(ListView source, ListView target)
+    {
+        if (_syncingSimpleSelection || source is null || target is null) return;
+        _syncingSimpleSelection = true;
+        try
+        {
+            var desired = source.SelectedItems.OfType<ContourRow>().ToHashSet();
+            var current = target.SelectedItems.OfType<ContourRow>().ToHashSet();
+            if (desired.SetEquals(current)) return;
+            target.SelectedItems.Clear();
+            foreach (var row in desired)
+                target.SelectedItems.Add(row);
+        }
+        finally { _syncingSimpleSelection = false; }
+    }
+
     private void Search_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args) { if (!_syncing) Refilter(); }
     private void LayerFilter_SelectionChanged(object sender, SelectionChangedEventArgs e) { if (!_syncing) Refilter(); }
     private void ContourList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -747,7 +838,17 @@ public sealed partial class MainWindow : Window
         if (Preview is null) return;
         foreach (var item in e.RemovedItems.OfType<ContourRow>()) item.IsFocused = false;
         foreach (var item in e.AddedItems.OfType<ContourRow>()) item.IsFocused = true;
+        MirrorListSelection(ContourList, SimpleContourList);
         if (!_refiltering) SetPreviewFocus();
+        RefreshContourSelection();
+    }
+    private void SimpleContourList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (Preview is null || _syncingSimpleSelection || _refiltering) return;
+        foreach (var item in e.RemovedItems.OfType<ContourRow>()) item.IsFocused = false;
+        foreach (var item in e.AddedItems.OfType<ContourRow>()) item.IsFocused = true;
+        MirrorListSelection(SimpleContourList, ContourList);
+        SetPreviewFocus();
         RefreshContourSelection();
     }
     private void Canvas_Picked(object? sender, ContourPickedEventArgs args)
@@ -767,7 +868,11 @@ public sealed partial class MainWindow : Window
         if (!args.ExtendSelection) ContourList.SelectedItems.Clear();
         if (args.ExtendSelection && ContourList.SelectedItems.Contains(row)) ContourList.SelectedItems.Remove(row);
         else ContourList.SelectedItems.Add(row);
+        MirrorListSelection(ContourList, SimpleContourList);
         ContourList.ScrollIntoView(row);
+        if (IsSimpleMode && _simpleContoursExpanded) SimpleContourList.ScrollIntoView(row);
+        SetPreviewFocus();
+        RefreshContourSelection();
     }
     private void IncludeVisible_Click(object sender, RoutedEventArgs e)
     {
@@ -823,6 +928,7 @@ public sealed partial class MainWindow : Window
     {
         if (ConfigurationActionBlocked || !_session.CanUndo) return;
         _pendingNumberBoxCommits.Clear();
+        _pendingSimpleNumberBoxCommits.Clear();
         _shownConfig = null;
         _session.Undo();
     }
@@ -830,6 +936,7 @@ public sealed partial class MainWindow : Window
     {
         if (ConfigurationActionBlocked || !_session.CanRedo) return;
         _pendingNumberBoxCommits.Clear();
+        _pendingSimpleNumberBoxCommits.Clear();
         _shownConfig = null;
         _session.Redo();
     }

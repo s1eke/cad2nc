@@ -71,7 +71,7 @@ public sealed partial class MainWindow
     {
         if (_titleBarClosed || _titleBarUpdateQueued || !ShellHeader.IsLoaded) return;
         _titleBarUpdateQueued = true;
-        DispatcherQueue.TryEnqueue(() =>
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             _titleBarUpdateQueued = false;
             UpdateTitleBarRegions();

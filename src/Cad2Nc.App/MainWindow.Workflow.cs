@@ -122,7 +122,8 @@ public sealed partial class MainWindow
     {
         var external = _session.IsNcDocument;
         var workbench = _page == AppPage.Workbench;
-        WorkbenchContextBar.Visibility = WorkArea.Visibility = workbench ? Visibility.Visible : Visibility.Collapsed;
+        WorkbenchContextBar.Visibility = workbench && IsAdvancedMode ? Visibility.Visible : Visibility.Collapsed;
+        WorkArea.Visibility = workbench ? Visibility.Visible : Visibility.Collapsed;
         GuidePage.Visibility = _page == AppPage.Guide ? Visibility.Visible : Visibility.Collapsed;
         SettingsPage.Visibility = _page == AppPage.Settings ? Visibility.Visible : Visibility.Collapsed;
         EmptyCanvas.Visibility = _session.Document is null && !external ? Visibility.Visible : Visibility.Collapsed;
@@ -135,7 +136,7 @@ public sealed partial class MainWindow
             : multiBoard ? _session.Store.NcDirectory : SavePaths.NcPath(_session.SourcePath, _session.Store.NcDirectory);
         ExportButton.IsEnabled = _session.CanExport && !ConfigurationActionBlocked;
         ExportAsButton.IsEnabled = ExportButton.IsEnabled;
-        ExportButton.Visibility = workbench && !external ? Visibility.Visible : Visibility.Collapsed;
+        ExportButton.Visibility = workbench && !external && IsAdvancedMode ? Visibility.Visible : Visibility.Collapsed;
         ExportButton.Label = multiBoard ? "导出多个 NC" : "导出 NC";
         ToolTipService.SetToolTip(ExportButton, ExportExplanation());
         ParametersPanelButton.Visibility = ContoursPanelButton.Visibility = external ? Visibility.Collapsed : Visibility.Visible;
@@ -304,6 +305,25 @@ public sealed partial class MainWindow
 
     private void LocateGuideField(string field)
     {
+        if (IsSimpleMode)
+        {
+            if (field == "Contours")
+            {
+                _simpleContoursExpanded = true;
+                if (Root.ActualWidth < 900) _narrowPanel = "simple";
+                NavigateToPage(AppPage.Workbench);
+                SimpleContourList.Focus(FocusState.Programmatic);
+                return;
+            }
+            if (field is "Profile" or "BoardThickness" or "CuttingDepth" or "LeaveSkin" or "Diameter")
+            {
+                if (Root.ActualWidth < 900) _narrowPanel = "simple";
+                NavigateToPage(AppPage.Workbench);
+                FocusParameter(field);
+                return;
+            }
+            SetAdvancedMode(true, persist: true);
+        }
         var side = field == "Contours" ? "left" : "right";
         _inspectionPanelOverride = side;
         _narrowPanel = side;
