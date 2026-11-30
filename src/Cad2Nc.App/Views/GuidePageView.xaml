@@ -1,0 +1,120 @@
+<UserControl
+    x:Class="Cad2Nc.App.Views.GuidePageView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Cad2Nc.App.Controls"
+    xmlns:vm="using:Cad2Nc.Application.ViewModels">
+
+    <!-- Reading Mode: GuidePage (EfPaperBrush + ContourGround + TriColorStrip under H1). -->
+    <Border
+        Background="{ThemeResource EfPaperBrush}"
+        BorderBrush="{ThemeResource EfRuleBrush}"
+        BorderThickness="1"
+        CornerRadius="0">
+        <Grid>
+            <controls:ContourGround />
+            <ScrollViewer HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                <StackPanel MaxWidth="860" Padding="28,22" Spacing="14" HorizontalAlignment="Center">
+                    <Button
+                        x:Name="GuideBackButton"
+                        Content="‹ 返回工作台"
+                        Click="Back_Click"
+                        HorizontalAlignment="Left"
+                        Style="{StaticResource EfSecondaryButtonStyle}"
+                        AutomationProperties.AutomationId="GuideBackButton" />
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="// OPERATOR MANUAL" Style="{StaticResource EfEyebrowStyle}" />
+                        <TextBlock Text="机床与参数说明" Style="{StaticResource EfPageTitleStyle}" TextWrapping="Wrap" />
+                        <controls:TriColorStrip Height="3" Margin="0,2,0,4" />
+                        <TextBlock
+                            x:Name="ReviewProgressText"
+                            Text="按需要查阅参数含义、机床适配和现场核对方法，无需逐项确认即可保存有效程序。"
+                            Style="{StaticResource EfBodyStyle}"
+                            Foreground="{ThemeResource EfInk2Brush}"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <ItemsControl ItemsSource="{x:Bind ViewModel.GuideCards, Mode=OneWay}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Spacing="12" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:GuideCardItem">
+                                <Border Style="{StaticResource EfGuideCardStyle}" CornerRadius="0">
+                                    <StackPanel Spacing="10">
+                                        <Border
+                                            BorderBrush="{ThemeResource EfRuleBrush}"
+                                            BorderThickness="0,0,0,1"
+                                            CornerRadius="0"
+                                            Padding="0,0,0,8">
+                                            <Grid ColumnSpacing="10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Border
+                                                    Background="{ThemeResource EfTagBgBrush}"
+                                                    CornerRadius="0"
+                                                    Padding="7,2"
+                                                    VerticalAlignment="Center">
+                                                    <TextBlock
+                                                        Text="{x:Bind IndexText}"
+                                                        FontFamily="{StaticResource EfFontDisplay}"
+                                                        FontSize="11"
+                                                        FontWeight="Bold"
+                                                        Foreground="{ThemeResource EfTagFgBrush}" />
+                                                </Border>
+                                                <TextBlock
+                                                    Grid.Column="1"
+                                                    Text="{x:Bind Title}"
+                                                    Style="{StaticResource EfSectionHeadingStyle}"
+                                                    TextWrapping="Wrap"
+                                                    VerticalAlignment="Center" />
+                                                <TextBlock
+                                                    Grid.Column="2"
+                                                    Text="{x:Bind EyebrowDisplay}"
+                                                    Style="{StaticResource EfEyebrowStyle}"
+                                                    VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Border>
+
+                                        <Border
+                                            Visibility="{x:Bind HasCurrentValue}"
+                                            Background="{ThemeResource EfPaperBrush}"
+                                            BorderBrush="{ThemeResource EfTraceBrush}"
+                                            BorderThickness="3,0,0,0"
+                                            CornerRadius="0"
+                                            Padding="10,6">
+                                            <TextBlock
+                                                Text="{x:Bind CurrentValueDisplay}"
+                                                Style="{StaticResource EfFieldDataStyle}"
+                                                Typography.NumeralAlignment="Tabular"
+                                                TextWrapping="Wrap" />
+                                        </Border>
+
+                                        <TextBlock
+                                            Text="{x:Bind Details}"
+                                            Style="{StaticResource EfBodyStyle}"
+                                            TextWrapping="Wrap" />
+
+                                        <Button
+                                            Visibility="{x:Bind HasAction}"
+                                            IsEnabled="{x:Bind IsActionEnabled}"
+                                            Content="{x:Bind ActionLabel}"
+                                            Tag="{x:Bind RelatedField}"
+                                            Click="LocateField_Click"
+                                            HorizontalAlignment="Left"
+                                            Style="{StaticResource EfSecondaryButtonStyle}" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Border>
+</UserControl>

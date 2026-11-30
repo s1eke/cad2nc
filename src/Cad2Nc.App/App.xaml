@@ -13,6 +13,8 @@
             <local:CutSideLabelConverter x:Key="CutSideLabelConverter" />
             <local:StockLabelConverter x:Key="StockLabelConverter" />
             <local:DiagnosticSeverityConverter x:Key="DiagnosticSeverityConverter" />
+            <local:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter" />
+            <local:InverseBoolToVisibilityConverter x:Key="InverseBoolToVisibilityConverter" />
         </ResourceDictionary>
     </Application.Resources>
 </Application>

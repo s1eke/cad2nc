@@ -22,28 +22,18 @@ public sealed partial class MainWindow
         ExtendsContentIntoTitleBar = true;
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
         ApplyTitleBarColors();
-        // SetTitleBar(UIElement) also owns the caption rectangles. Use a single
-        // explicit region owner so XAML layout cannot replace these drag regions.
-        ShellHeader.Loaded += TitleBar_Loaded;
-        ShellHeader.SizeChanged += TitleBar_SizeChanged;
-        HeaderToolbar.SizeChanged += TitleBar_SizeChanged;
-        MainCommands.SizeChanged += TitleBar_SizeChanged;
-        MainCommands.DynamicOverflowItemsChanging += MainCommands_DynamicOverflowItemsChanging;
+        TitleBarView.ShellHeaderElement.Loaded += TitleBar_Loaded;
+        TitleBarView.RegionsInvalidated += (_, _) => ScheduleTitleBarRegionsUpdate();
         Closed += (_, _) =>
         {
             _titleBarClosed = true;
-            ShellHeader.Loaded -= TitleBar_Loaded;
-            ShellHeader.SizeChanged -= TitleBar_SizeChanged;
-            HeaderToolbar.SizeChanged -= TitleBar_SizeChanged;
-            MainCommands.SizeChanged -= TitleBar_SizeChanged;
-            MainCommands.DynamicOverflowItemsChanging -= MainCommands_DynamicOverflowItemsChanging;
+            TitleBarView.ShellHeaderElement.Loaded -= TitleBar_Loaded;
             if (_titleBarXamlRoot is not null) _titleBarXamlRoot.Changed -= TitleBarRoot_Changed;
         };
     }
 
     private void ApplyTitleBarColors()
     {
-        // ShellHeader stays permanent dark Carbon Ink (#161616) in both Light and Dark themes.
         var titleBar = AppWindow.TitleBar;
         titleBar.ButtonBackgroundColor = Colors.Transparent;
         titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
@@ -63,13 +53,11 @@ public sealed partial class MainWindow
         UpdateTitleBarRegions();
     }
 
-    private void TitleBar_SizeChanged(object sender, SizeChangedEventArgs args) => ScheduleTitleBarRegionsUpdate();
-    private void MainCommands_DynamicOverflowItemsChanging(CommandBar sender, DynamicOverflowItemsChangingEventArgs args) => ScheduleTitleBarRegionsUpdate();
     private void TitleBarRoot_Changed(XamlRoot sender, XamlRootChangedEventArgs args) => ScheduleTitleBarRegionsUpdate();
 
     private void ScheduleTitleBarRegionsUpdate()
     {
-        if (_titleBarClosed || _titleBarUpdateQueued || !ShellHeader.IsLoaded) return;
+        if (_titleBarClosed || _titleBarUpdateQueued || !TitleBarView.ShellHeaderElement.IsLoaded) return;
         _titleBarUpdateQueued = true;
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
@@ -82,37 +70,49 @@ public sealed partial class MainWindow
     {
         var width = Root.ActualWidth;
         if (!double.IsFinite(width) || width <= 0) return;
-        TitleBar.MinWidth = width < 580 ? 36 : 108;
-        var reserved = ShellHeader.Padding.Left + ShellHeader.Padding.Right + ShellHeader.ColumnSpacing;
+        var shellHeader = TitleBarView.ShellHeaderElement;
+        var headerToolbar = TitleBarView.HeaderToolbarElement;
+        TitleBarView.TitleBarElement.MinWidth = width < 580 ? 36 : 108;
+        var reserved = shellHeader.Padding.Left + shellHeader.Padding.Right + shellHeader.ColumnSpacing;
         var targetWidth = TitleBarRegionGeometry.ComputeHeaderCommandWidth(width, reserved);
-        if (double.IsNaN(HeaderToolbar.Width) || Math.Abs(HeaderToolbar.Width - targetWidth) > 0.5)
+        if (double.IsNaN(headerToolbar.Width) || Math.Abs(headerToolbar.Width - targetWidth) > 0.5)
         {
-            HeaderToolbar.Width = targetWidth;
+            headerToolbar.Width = targetWidth;
             ScheduleTitleBarRegionsUpdate();
         }
     }
 
     private void UpdateTitleBarRegions()
     {
-        if (_titleBarClosed || !ShellHeader.IsLoaded || Root.XamlRoot is not { } xamlRoot ||
-            ShellHeader.ActualWidth <= 0 || ShellHeader.ActualHeight <= 0) return;
+        var shellHeader = TitleBarView.ShellHeaderElement;
+        if (_titleBarClosed || !shellHeader.IsLoaded || Root.XamlRoot is not { } xamlRoot ||
+            shellHeader.ActualWidth <= 0 || shellHeader.ActualHeight <= 0) return;
         var scale = xamlRoot.RasterizationScale;
         if (!double.IsFinite(scale) || scale <= 0) return;
         var nativeTitleBar = AppWindow.TitleBar;
-        var padding = new Thickness(Math.Max(12, nativeTitleBar.LeftInset / scale), 0,
+        var padding = new Thickness(
+            Math.Max(12, nativeTitleBar.LeftInset / scale), 0,
             Math.Max(148, nativeTitleBar.RightInset / scale), 0);
-        if (ShellHeader.Padding != padding)
+        if (shellHeader.Padding != padding)
         {
-            ShellHeader.Padding = padding;
+            shellHeader.Padding = padding;
             UpdateHeaderCommandWidth();
             ScheduleTitleBarRegionsUpdate();
-            return; // Wait for the new padding and command positions to be arranged.
+            return;
         }
 
-        var regions = TitleBarRegionGeometry.Create(ShellHeader.ActualWidth, ShellHeader.ActualHeight,
-            scale, nativeTitleBar.LeftInset, nativeTitleBar.RightInset, HeaderButtonBounds(MainCommands));
-        if (_titleBarRegions is { } previous && previous.Caption.SequenceEqual(regions.Caption) &&
-            previous.Passthrough.SequenceEqual(regions.Passthrough)) return;
+        var regions = TitleBarRegionGeometry.Create(
+            shellHeader.ActualWidth,
+            shellHeader.ActualHeight,
+            scale,
+            nativeTitleBar.LeftInset,
+            nativeTitleBar.RightInset,
+            HeaderButtonBounds(TitleBarView.MainCommandsElement));
+        if (_titleBarRegions is { } previous &&
+            previous.Caption.SequenceEqual(regions.Caption) &&
+            previous.Passthrough.SequenceEqual(regions.Passthrough))
+            return;
+
         _titleBarInput ??= InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
         _titleBarInput.SetRegionRects(NonClientRegionKind.Passthrough, regions.Passthrough.Select(NativeRect).ToArray());
         _titleBarInput.SetRegionRects(NonClientRegionKind.Caption, regions.Caption.Select(NativeRect).ToArray());

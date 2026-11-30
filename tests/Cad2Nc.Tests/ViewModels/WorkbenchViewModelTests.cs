@@ -324,6 +324,82 @@ public sealed class WorkbenchViewModelTests : IDisposable
         Assert.False(vm.IsResultsDrawerOpen);
     }
 
+    [Fact]
+    public async Task ContourRowEditabilityTracksInteractionGateAndVisibleBulkCommandsWork()
+    {
+        var (vm, session, _) = CreateVm();
+        using var _ = session;
+        using var __ = vm;
+        await session.LoadCadAsync(PathFor("panel.dxf"));
+
+        Assert.All(session.Contours, row => Assert.True(row.IsEditable));
+
+        using (var lease = vm.Gate.TryEnter(UiInteractionScope.FilePicker))
+        {
+            Assert.NotNull(lease);
+            Assert.False(vm.CanEditContours);
+            Assert.All(session.Contours, row => Assert.False(row.IsEditable));
+            Assert.False(vm.IncludeVisibleContoursCommand.CanExecute(null));
+            Assert.False(vm.ExcludeVisibleContoursCommand.CanExecute(null));
+            Assert.False(vm.IncludeVisiblePartsOnlyCommand.CanExecute(null));
+        }
+
+        Assert.All(session.Contours, row => Assert.True(row.IsEditable));
+        vm.IncludeVisibleContoursCommand.Execute(null);
+        Assert.Equal(3, vm.IncludedContourCount);
+
+        vm.IncludeVisiblePartsOnlyCommand.Execute(null);
+        Assert.Equal(2, vm.IncludedContourCount);
+        Assert.False(session.Contours.Single(c => c.Id == "SHEET").IsIncluded);
+
+        vm.ExcludeVisibleContoursCommand.Execute(null);
+        Assert.Equal(0, vm.IncludedContourCount);
+    }
+
+    [Fact]
+    public async Task GuideCardsAreBuiltLazilyOnlyWhenGuidePageIsActive()
+    {
+        var (vm, session, _) = CreateVm();
+        using var _ = session;
+        using var __ = vm;
+        await session.LoadCadAsync(PathFor("panel.dxf"));
+
+        Assert.Equal(AppPage.Workbench, vm.ActivePage);
+        Assert.Empty(vm.GuideCards);
+
+        vm.TryCommitParameterText(nameof(ToolConfig.Diameter), "8");
+        Assert.Empty(vm.GuideCards);
+
+        vm.NavigateCommand.Execute(AppPage.Guide);
+        Assert.Equal(9, vm.GuideCards.Count);
+        Assert.Contains("刀径 8 mm", vm.GuideCards[1].CurrentValue);
+    }
+
+    [Fact]
+    public async Task ToolpathOrderModeAndSelectionProjectionsStayConsistent()
+    {
+        var (vm, session, _) = CreateVm();
+        using var _ = session;
+        using var __ = vm;
+        await session.LoadCadAsync(PathFor("panel.dxf"));
+        await vm.GenerateCommand.ExecuteAsync(null);
+
+        Assert.True(vm.CanShowToolpathOrder);
+        vm.ShowToolpathOrder = true;
+        Assert.Equal(2, vm.FilteredContours.Count);
+        Assert.All(vm.FilteredContours, row => Assert.False(string.IsNullOrEmpty(row.ToolpathOrderText)));
+
+        vm.SetSelectedContours(["P1", "P2"]);
+        Assert.Equal(true, vm.SelectedIncludedCheckState);
+        Assert.True(vm.AreSelectedOutside);
+
+        session.SetIncluded(["P2"], false);
+        Assert.Null(vm.SelectedIncludedCheckState);
+        // Editing invalidated the plan, so toolpath order mode resets automatically.
+        Assert.False(vm.ShowToolpathOrder);
+        Assert.Equal(3, vm.FilteredContours.Count);
+    }
+
     private sealed class FakeImporter(CadDocument document) : ICadImporter
     {
         public Task<CadImportResult> LoadAsync(string path, CancellationToken cancellationToken = default) =>

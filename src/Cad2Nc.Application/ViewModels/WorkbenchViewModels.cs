@@ -25,15 +25,22 @@ public sealed record DiagnosticGroupItem(
     int OccurrenceCount,
     string? RelatedField,
     ImmutableArray<string> ContourIds,
-    string ActionLabel)
+    string ActionLabel,
+    ImmutableArray<int> SourceLineIndices = default)
 {
     public string SeverityLabel => Severity switch
     {
         DiagnosticSeverity.Error => "错误",
-        DiagnosticSeverity.Warning => "提示",
-        _ => "信息"
+        DiagnosticSeverity.Warning => "注意",
+        _ => "提示"
     };
+
+    public bool HasContours => !ContourIds.IsDefaultOrEmpty;
+    public bool HasSourceLines => !SourceLineIndices.IsDefaultOrEmpty;
 }
+
+/// <summary>External read-only NC parameter row.</summary>
+public sealed record NcParameterDisplayItem(string Name, string DisplayValue);
 
 /// <summary>Selectable motherboard candidate entry for the workpiece sheet selector.</summary>
 public sealed record SheetChoiceItem(string? Id, string Label);
@@ -64,11 +71,16 @@ public sealed record GuideCardItem(
     string Title,
     string Details,
     string? CurrentValue,
-    string? RelatedField)
+    string? RelatedField,
+    bool HasDocument = false,
+    bool IsActionEnabled = true)
 {
     public string IndexText => $"{Index:D2}";
+    public string EyebrowDisplay => "// " + Eyebrow;
+    public bool HasCurrentValue => CurrentValue is not null;
+    public string CurrentValueDisplay => CurrentValue is null ? "" : "当前任务 │ " + CurrentValue;
     public string ActionLabel => RelatedField == "Contours" ? "查看加工轮廓" : "查看相关参数";
-    public bool HasAction => CurrentValue is not null && RelatedField is not null;
+    public bool HasAction => (HasDocument || CurrentValue is not null) && RelatedField is not null;
 }
 
 /// <summary>Immutable playback telemetry snapshot derived from <see cref="NcPlaybackController"/>.</summary>

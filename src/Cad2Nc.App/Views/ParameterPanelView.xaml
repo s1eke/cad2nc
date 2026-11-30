@@ -1,0 +1,620 @@
+<UserControl
+    x:Class="Cad2Nc.App.Views.ParameterPanelView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Parameters Inspector -->
+    <Border
+        x:Name="RightPanel"
+        Style="{StaticResource WorkbenchPanelStyle}"
+        CornerRadius="0"
+        AutomationProperties.AutomationId="RightPanel"
+        AutomationProperties.AccessibilityView="Content"
+        AutomationProperties.Name="加工参数面板">
+        <Grid>
+            <Border
+                Width="36"
+                Height="5"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Top"
+                Background="{ThemeResource EfInkBrush}"
+                IsHitTestVisible="False" />
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Border Margin="10,8,10,4" BorderBrush="{ThemeResource EfRuleBrush}" BorderThickness="0,0,0,1" Padding="0,2,0,6">
+                    <Grid>
+                        <StackPanel Spacing="1" VerticalAlignment="Center">
+                            <TextBlock Text="// PARAMETERS" Style="{StaticResource EfEyebrowStyle}" />
+                            <TextBlock Text="加工参数" Style="{StaticResource EfPanelHeadingStyle}" />
+                        </StackPanel>
+                        <Button
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Center"
+                            Click="Collapse_Click"
+                            Style="{StaticResource CompactIconButtonStyle}"
+                            ToolTipService.ToolTip="收起参数面板"
+                            AutomationProperties.Name="收起参数面板">
+                            <FontIcon Glyph="&#xE76C;" FontSize="12" />
+                        </Button>
+                    </Grid>
+                </Border>
+
+                <ScrollViewer
+                    x:Name="ParameterScroll"
+                    Grid.Row="1"
+                    HorizontalScrollBarVisibility="Disabled"
+                    VerticalScrollBarVisibility="Auto">
+                    <StackPanel
+                        x:Name="ParameterPanel"
+                        Padding="10,4,10,12"
+                        Spacing="2"
+                        AutomationProperties.AutomationId="ParameterPanel">
+                        <!-- Endfield validation notice: acid yellow flag + ink border, never red -->
+                        <Border
+                            Visibility="{x:Bind ViewModel.HasValidationErrors, Mode=OneWay}"
+                            Margin="0,0,0,8"
+                            Background="{ThemeResource EfPaperBrush}"
+                            BorderBrush="{ThemeResource EfRuleStrongBrush}"
+                            BorderThickness="1"
+                            CornerRadius="0">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="4" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Background="{ThemeResource EfSignalBrush}" />
+                                <TextBlock
+                                    x:Name="ValidationSummary"
+                                    Grid.Column="1"
+                                    Text="{x:Bind ViewModel.ValidationSummaryText, Mode=OneWay}"
+                                    Padding="8,6"
+                                    FontSize="12"
+                                    FontWeight="SemiBold"
+                                    Foreground="{ThemeResource EfInkBrush}"
+                                    TextWrapping="Wrap" />
+                            </Grid>
+                        </Border>
+
+                        <StackPanel
+                            x:Name="QuickParametersPanel"
+                            Margin="0,0,0,6"
+                            Spacing="4"
+                            AutomationProperties.AutomationId="QuickParametersPanel"
+                            AutomationProperties.AccessibilityView="Content"
+                            AutomationProperties.Name="常用参数">
+                            <TextBlock Text="00 │ 常用参数" Style="{StaticResource EfMicroMetaStyle}" Margin="0,2,0,2" />
+                            <Grid ColumnSpacing="4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <NumberBox
+                                    x:Name="StepDownBox"
+                                    Header="留皮厚度"
+                                    Tag="LeaveSkin"
+                                    IsEnabled="{x:Bind ViewModel.AreParametersEnabled, Mode=OneWay}"
+                                    Style="{StaticResource ParameterBox}"
+                                    ValueChanged="Parameter_Changed"
+                                    LostFocus="Parameter_LostFocus"
+                                    SmallChange="0.1"
+                                    Minimum="0" />
+                                <TextBlock Grid.Column="1" Text="mm" Style="{StaticResource EfMicroMetaStyle}" VerticalAlignment="Bottom" Margin="0,0,0,15" />
+                            </Grid>
+                        </StackPanel>
+
+                        <Expander
+                            x:Name="MachineParametersExpander"
+                            AutomationProperties.AutomationId="MachineParametersExpander"
+                            Header="01  机床与工件"
+                            IsEnabled="{x:Bind ViewModel.AreParametersEnabled, Mode=OneWay}"
+                            IsExpanded="False"
+                            Style="{StaticResource WorkbenchExpanderStyle}">
+                            <StackPanel Spacing="8">
+                                <ComboBox
+                                    x:Name="MachineProfileBox"
+                                    Header="机床配置"
+                                    HorizontalAlignment="Stretch"
+                                    CornerRadius="0"
+                                    SelectedIndex="{x:Bind ViewModel.MachineProfileIndex, Mode=TwoWay}"
+                                    AutomationProperties.AutomationId="MachineProfileBox">
+                                    <ComboBoxItem Content="宝元 LNC │ 当前木工开料机" />
+                                    <ComboBoxItem Content="通用 Fanuc │ 旧版" />
+                                </ComboBox>
+                                <TextBlock
+                                    Text="{x:Bind ViewModel.MachineConfigurationSummary, Mode=OneWay}"
+                                    Style="{StaticResource EfMicroMetaStyle}"
+                                    TextWrapping="Wrap" />
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <NumberBox
+                                        x:Name="BoardThicknessBox"
+                                        Header="板厚（mm）"
+                                        Tag="BoardThickness"
+                                        Style="{StaticResource ParameterBox}"
+                                        ValueChanged="Parameter_Changed"
+                                        LostFocus="Parameter_LostFocus"
+                                        SmallChange="1" />
+                                    <ComboBox
+                                        x:Name="ZReferenceBox"
+                                        Grid.Column="1"
+                                        Header="Z 零点"
+                                        HorizontalAlignment="Stretch"
+                                        CornerRadius="0"
+                                        SelectedIndex="{x:Bind ViewModel.ZReferenceIndex, Mode=TwoWay}">
+                                        <ComboBoxItem Content="板底／垫板面" />
+                                        <ComboBoxItem Content="板材上表面" />
+                                    </ComboBox>
+                                </Grid>
+                                <ComboBox
+                                    x:Name="OriginModeBox"
+                                    Header="XY 原点"
+                                    HorizontalAlignment="Stretch"
+                                    CornerRadius="0"
+                                    IsEnabled="{x:Bind ViewModel.CanEditOriginMode, Mode=OneWay}"
+                                    SelectedIndex="{x:Bind ViewModel.OriginModeIndex, Mode=TwoWay}">
+                                    <ComboBoxItem Content="指定母板左下角" />
+                                    <ComboBoxItem Content="手动 CAD 坐标" />
+                                    <ComboBoxItem Content="旧版刀心包围框左下角" />
+                                </ComboBox>
+                                <ComboBox
+                                    x:Name="SheetContourBox"
+                                    Header="母板（默认不参与切割）"
+                                    HorizontalAlignment="Stretch"
+                                    CornerRadius="0"
+                                    Visibility="{x:Bind ViewModel.ShowSheetContourSelector, Mode=OneWay}"
+                                    IsEnabled="{x:Bind ViewModel.CanSelectSheetContour, Mode=OneWay}"
+                                    ItemsSource="{x:Bind ViewModel.SheetChoices, Mode=OneWay}"
+                                    SelectedItem="{x:Bind ViewModel.SelectedSheetChoice, Mode=TwoWay}"
+                                    DisplayMemberPath="Label"
+                                    AutomationProperties.AutomationId="SheetContourBox" />
+                                <TextBlock
+                                    Text="自动识别失败时按 1220 × 2745 mm 匹配（支持横放）"
+                                    Visibility="{x:Bind ViewModel.ShowSheetContourSelector, Mode=OneWay}"
+                                    Style="{StaticResource EfMicroMetaStyle}"
+                                    TextWrapping="Wrap" />
+                                <Border
+                                    Visibility="{x:Bind ViewModel.IsMultiBoard, Mode=OneWay}"
+                                    Background="{ThemeResource EfPaperBrush}"
+                                    BorderBrush="{ThemeResource EfRuleStrongBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="0">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="4" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Background="{ThemeResource EfSignalBrush}" />
+                                        <TextBlock
+                                            Grid.Column="1"
+                                            Text="{x:Bind ViewModel.MultiBoardModeText, Mode=OneWay}"
+                                            Padding="8,5"
+                                            FontSize="11.5"
+                                            FontWeight="SemiBold"
+                                            TextWrapping="Wrap"
+                                            Foreground="{ThemeResource EfInkBrush}" />
+                                    </Grid>
+                                </Border>
+                                <Grid
+                                    x:Name="ManualOriginPanel"
+                                    ColumnSpacing="10"
+                                    Visibility="{x:Bind ViewModel.ShowManualOriginPanel, Mode=OneWay}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <NumberBox
+                                        x:Name="ManualOriginXBox"
+                                        Header="CAD 原点 X（mm）"
+                                        Tag="ManualOriginX"
+                                        Style="{StaticResource ParameterBox}"
+                                        ValueChanged="Parameter_Changed"
+                                        LostFocus="Parameter_LostFocus"
+                                        SmallChange="1" />
+                                    <NumberBox
+                                        x:Name="ManualOriginYBox"
+                                        Grid.Column="1"
+                                        Header="CAD 原点 Y（mm）"
+                                        Tag="ManualOriginY"
+                                        Style="{StaticResource ParameterBox}"
+                                        ValueChanged="Parameter_Changed"
+                                        LostFocus="Parameter_LostFocus"
+                                        SmallChange="1" />
+                                </Grid>
+                                <TextBlock
+                                    Text="{x:Bind ViewModel.OriginDescriptionText, Mode=OneWay}"
+                                    Style="{StaticResource EfMicroMetaStyle}"
+                                    TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Expander>
+
+                        <Expander
+                            x:Name="ToolParametersExpander"
+                            AutomationProperties.AutomationId="ToolParametersExpander"
+                            Header="02  刀具"
+                            IsEnabled="{x:Bind ViewModel.AreParametersEnabled, Mode=OneWay}"
+                            IsExpanded="False"
+                            Style="{StaticResource WorkbenchExpanderStyle}">
+                            <StackPanel>
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <NumberBox
+                                        x:Name="ToolNumberBox"
+                                        Header="刀号 T"
+                                        Tag="ToolNumber"
+                                        Style="{StaticResource ParameterBox}"
+                                        ValueChanged="Parameter_Changed"
+                                        LostFocus="Parameter_LostFocus"
+                                        SmallChange="1" />
+                                    <NumberBox
+                                        x:Name="LengthOffsetBox"
+                                        Grid.Column="1"
+                                        Header="刀长补偿 H"
+                                        Tag="LengthOffset"
+                                        Style="{StaticResource ParameterBox}"
+                                        ValueChanged="Parameter_Changed"
+                                        LostFocus="Parameter_LostFocus"
+                                        SmallChange="1" />
+                                </Grid>
+                                <CheckBox
+                                    x:Name="FollowToolCheck"
+                                    Content="H 跟随刀号"
+                                    IsChecked="{x:Bind ViewModel.FollowToolOffset, Mode=TwoWay}"
+                                    MinHeight="26"
+                                    Margin="0,0,0,5" />
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid ColumnSpacing="3">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <NumberBox
+                                            x:Name="DiameterBox"
+                                            Header="刀具直径"
+                                            Tag="Diameter"
+                                            Style="{StaticResource ParameterBox}"
+                                            ValueChanged="Parameter_Changed"
+                                            LostFocus="Parameter_LostFocus"
+                                            SmallChange="0.1" />
+                                        <TextBlock Grid.Column="1" Text="mm" Style="{StaticResource EfMicroMetaStyle}" VerticalAlignment="Bottom" Margin="0,0,0,15" />
+                                    </Grid>
+                                    <TextBox
+                                        x:Name="ToolTypeBox"
+                                        Grid.Column="1"
+                                        Header="刀具名称"
+                                        CornerRadius="0"
+                                        LostFocus="ToolType_LostFocus"
+                                        KeyDown="ToolType_KeyDown"
+                                        Margin="0,0,0,8"
+                                        MinHeight="32" />
+                                </Grid>
+                            </StackPanel>
+                        </Expander>
+
+                        <Expander
+                            x:Name="CommonParametersExpander"
+                            AutomationProperties.AutomationId="CommonParametersExpander"
+                            Header="03  切削"
+                            IsEnabled="{x:Bind ViewModel.AreParametersEnabled, Mode=OneWay}"
+                            IsExpanded="False"
+                            Style="{StaticResource WorkbenchExpanderStyle}">
+                            <StackPanel>
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid ColumnSpacing="3">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <NumberBox
+                                            x:Name="SpindleSpeedBox"
+                                            Header="主轴转速"
+                                            Tag="SpindleSpeed"
+                                            Style="{StaticResource ParameterBox}"
+                                            ValueChanged="Parameter_Changed"
+                                            LostFocus="Parameter_LostFocus"
+                                            SmallChange="1000" />
+                                        <TextBlock Grid.Column="1" Text="rpm" Style="{StaticResource EfMicroMetaStyle}" VerticalAlignment="Bottom" Margin="0,0,0,15" />
+                                    </Grid>
+                                    <Grid Grid.Column="1" ColumnSpacing="3">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <NumberBox
+                                            x:Name="CuttingFeedBox"
+                                            Header="切削进给"
+                                            Tag="CuttingFeed"
+                                            Style="{StaticResource ParameterBox}"
+                                            ValueChanged="Parameter_Changed"
+                                            LostFocus="Parameter_LostFocus"
+                                            SmallChange="100" />
+                                        <TextBlock Grid.Column="1" Text="mm/min" Style="{StaticResource EfMicroMetaStyle}" VerticalAlignment="Bottom" Margin="0,0,0,15" />
+                                    </Grid>
+                                </Grid>
+                                <Grid ColumnSpacing="3">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <NumberBox
+                                        x:Name="PlungeFeedBox"
+                                        Header="{x:Bind ViewModel.PlungeFeedHeader, Mode=OneWay}"
+                                        Tag="PlungeFeed"
+                                        Style="{StaticResource ParameterBox}"
+                                        ValueChanged="Parameter_Changed"
+                                        LostFocus="Parameter_LostFocus"
+                                        SmallChange="100" />
+                                    <TextBlock Grid.Column="1" Text="mm/min" Style="{StaticResource EfMicroMetaStyle}" VerticalAlignment="Bottom" Margin="0,0,0,15" />
+                                </Grid>
+                            </StackPanel>
+                        </Expander>
+
+                        <Expander
+                            x:Name="PlungeParametersExpander"
+                            AutomationProperties.AutomationId="PlungeParametersExpander"
+                            Header="04  深度与分层"
+                            IsEnabled="{x:Bind ViewModel.AreParametersEnabled, Mode=OneWay}"
+                            IsExpanded="False"
+                            Style="{StaticResource WorkbenchExpanderStyle}">
+                            <StackPanel>
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid ColumnSpacing="3">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <NumberBox
+                                            x:Name="CuttingDepthBox"
+                                            Header="目标 Z"
+                                            Tag="CuttingDepth"
+                                            Style="{StaticResource ParameterBox}"
+                                            ValueChanged="Parameter_Changed"
+                                            LostFocus="Parameter_LostFocus"
+                                            SmallChange="0.1" />
+                                        <TextBlock Grid.Column="1" Text="mm" Style="{StaticResource EfMicroMetaStyle}" VerticalAlignment="Bottom" Margin="0,0,0,15" />
+                                    </Grid>
+                                    <Grid Grid.Column="1" ColumnSpacing="3">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <NumberBox
+                                            x:Name="SafeZBox"
+                                            Header="安全 Z"
+                                            Tag="SafeZ"
+                                            Style="{StaticResource ParameterBox}"
+                                            ValueChanged="Parameter_Changed"
+                                            LostFocus="Parameter_LostFocus"
+                                            SmallChange="1" />
+                                        <TextBlock Grid.Column="1" Text="mm" Style="{StaticResource EfMicroMetaStyle}" VerticalAlignment="Bottom" Margin="0,0,0,15" />
+                                    </Grid>
+                                </Grid>
+                                <TextBlock
+                                    Text="{x:Bind ViewModel.DepthReferenceText, Mode=OneWay}"
+                                    Style="{StaticResource EfMicroMetaStyle}"
+                                    TextWrapping="Wrap"
+                                    Margin="0,-4,0,6" />
+                                <ComboBox
+                                    x:Name="EntryModeBox"
+                                    Header="下刀方式"
+                                    HorizontalAlignment="Stretch"
+                                    CornerRadius="0"
+                                    SelectedIndex="{x:Bind ViewModel.EntryModeIndex, Mode=TwoWay}"
+                                    Margin="0,0,0,8">
+                                    <ComboBoxItem Content="沿轮廓斜向下刀" />
+                                    <ComboBoxItem Content="垂直下刀" />
+                                </ComboBox>
+                                <Grid
+                                    x:Name="RampParametersPanel"
+                                    ColumnSpacing="10"
+                                    Visibility="{x:Bind ViewModel.ShowRampParameters, Mode=OneWay}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <NumberBox
+                                        x:Name="RampLengthBox"
+                                        Header="斜坡长度（mm）"
+                                        Tag="RampLength"
+                                        Style="{StaticResource ParameterBox}"
+                                        ValueChanged="Parameter_Changed"
+                                        LostFocus="Parameter_LostFocus"
+                                        SmallChange="10" />
+                                    <NumberBox
+                                        x:Name="RampFeedBox"
+                                        Grid.Column="1"
+                                        Header="斜坡进给（mm/min）"
+                                        Tag="RampFeed"
+                                        Style="{StaticResource ParameterBox}"
+                                        ValueChanged="Parameter_Changed"
+                                        LostFocus="Parameter_LostFocus"
+                                        SmallChange="100" />
+                                </Grid>
+                                <!-- Z-Depth Engineering Schematic (Endfield Orthogonal Box) -->
+                                <Grid Height="68" Margin="0,2,0,6" ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="54" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border
+                                        Width="52"
+                                        Height="64"
+                                        Background="{ThemeResource EfPaperBrush}"
+                                        BorderBrush="{ThemeResource EfRuleBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="0"
+                                        HorizontalAlignment="Left"
+                                        VerticalAlignment="Center">
+                                        <Canvas Width="50" Height="62">
+                                            <Rectangle Canvas.Left="4" Canvas.Top="28" Width="42" Height="30" Fill="{ThemeResource EfChipBrush}" />
+                                            <Line X1="4" Y1="8" X2="46" Y2="8" Stroke="{ThemeResource EfInk2Brush}" StrokeThickness="1" StrokeDashArray="3,3" />
+                                            <Line X1="4" Y1="28" X2="46" Y2="28" Stroke="{ThemeResource EfInkBrush}" StrokeThickness="1.5" />
+                                            <Line X1="25" Y1="4" X2="25" Y2="50" Stroke="{ThemeResource EfInkBrush}" StrokeThickness="1.5" />
+                                            <Line X1="4" Y1="50" X2="46" Y2="50" Stroke="{ThemeResource EfTraceBrush}" StrokeThickness="2" />
+                                            <Rectangle Canvas.Left="22" Canvas.Top="47" Width="6" Height="6" Fill="{ThemeResource EfSignalBrush}" Stroke="{ThemeResource EfInkBrush}" StrokeThickness="1" />
+                                        </Canvas>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind ViewModel.SafeDepthLabelText, Mode=OneWay}" FontFamily="{StaticResource EfFontMono}" FontSize="11" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource EfInk2Brush}" />
+                                        <TextBlock Text="{x:Bind ViewModel.SurfaceDepthLabelText, Mode=OneWay}" FontFamily="{StaticResource EfFontMono}" FontSize="11" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource EfInkBrush}" />
+                                        <TextBlock Text="{x:Bind ViewModel.TargetDepthLabelText, Mode=OneWay}" FontFamily="{StaticResource EfFontMono}" FontSize="11" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource EfInkBrush}" />
+                                    </StackPanel>
+                                </Grid>
+                                <TextBlock
+                                    Text="{x:Bind ViewModel.DepthSummaryText, Mode=OneWay}"
+                                    Style="{StaticResource EfFieldDataStyle}"
+                                    FontSize="11"
+                                    Typography.NumeralAlignment="Tabular"
+                                    TextWrapping="Wrap" />
+                                <TextBlock Text="高度示意 │ 非比例图" Style="{StaticResource EfMicroMetaStyle}" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Expander>
+
+                        <Expander
+                            x:Name="DirectionParametersExpander"
+                            AutomationProperties.AutomationId="DirectionParametersExpander"
+                            Header="05  补偿与方向"
+                            IsEnabled="{x:Bind ViewModel.AreParametersEnabled, Mode=OneWay}"
+                            IsExpanded="False"
+                            Style="{StaticResource WorkbenchExpanderStyle}">
+                            <StackPanel>
+                                <Grid ColumnSpacing="3">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <NumberBox
+                                        x:Name="EdgeAllowanceBox"
+                                        Header="封边吃料"
+                                        Tag="EdgeAllowance"
+                                        Style="{StaticResource ParameterBox}"
+                                        ValueChanged="Parameter_Changed"
+                                        LostFocus="Parameter_LostFocus"
+                                        SmallChange="0.1" />
+                                    <TextBlock Grid.Column="1" Text="mm" Style="{StaticResource EfMicroMetaStyle}" VerticalAlignment="Bottom" Margin="0,0,0,15" />
+                                </Grid>
+                                <ComboBox
+                                    x:Name="SpindleDirectionBox"
+                                    Header="主轴旋向"
+                                    HorizontalAlignment="Stretch"
+                                    CornerRadius="0"
+                                    SelectedIndex="{x:Bind ViewModel.SpindleDirectionIndex, Mode=TwoWay}"
+                                    Margin="0,0,0,8">
+                                    <ComboBoxItem Content="M03 │ 正转" />
+                                    <ComboBoxItem Content="M04 │ 反转" />
+                                </ComboBox>
+                                <ComboBox
+                                    x:Name="CutDirectionBox"
+                                    Header="几何走刀方向"
+                                    HorizontalAlignment="Stretch"
+                                    CornerRadius="0"
+                                    SelectedIndex="{x:Bind ViewModel.CutDirectionIndex, Mode=TwoWay}">
+                                    <ComboBoxItem Content="CCW │ 逆时针" />
+                                    <ComboBoxItem Content="CW │ 顺时针" />
+                                </ComboBox>
+                            </StackPanel>
+                        </Expander>
+
+                        <Expander
+                            x:Name="MachineOutputExpander"
+                            Header="06  机床输出与结束动作"
+                            IsEnabled="{x:Bind ViewModel.AreParametersEnabled, Mode=OneWay}"
+                            IsExpanded="False"
+                            Style="{StaticResource WorkbenchExpanderStyle}"
+                            AutomationProperties.AutomationId="MachineOutputExpander">
+                            <StackPanel Spacing="8">
+                                <ComboBox
+                                    x:Name="ToolChangeBox"
+                                    Header="换刀输出"
+                                    HorizontalAlignment="Stretch"
+                                    CornerRadius="0"
+                                    SelectedIndex="{x:Bind ViewModel.ToolChangeModeIndex, Mode=TwoWay}">
+                                    <ComboBoxItem Content="单独 T 刀号" />
+                                    <ComboBoxItem Content="T 刀号 + M06" />
+                                </ComboBox>
+                                <CheckBox
+                                    x:Name="ProgramEnvelopeCheck"
+                                    Content="输出 % 与 O 程序号"
+                                    IsChecked="{x:Bind ViewModel.UseProgramEnvelope, Mode=TwoWay}" />
+                                <CheckBox
+                                    x:Name="ParkAtEndCheck"
+                                    Content="结束时抬刀并移至停车位置"
+                                    IsChecked="{x:Bind ViewModel.ParkAtEnd, Mode=TwoWay}" />
+                                <StackPanel
+                                    x:Name="ParkingParametersPanel"
+                                    Visibility="{x:Bind ViewModel.ShowParkingParameters, Mode=OneWay}">
+                                    <NumberBox
+                                        x:Name="ParkZBox"
+                                        Header="停车 Z（工件坐标 mm）"
+                                        Tag="ParkZ"
+                                        Style="{StaticResource ParameterBox}"
+                                        ValueChanged="Parameter_Changed"
+                                        LostFocus="Parameter_LostFocus"
+                                        SmallChange="1" />
+                                    <Grid ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <NumberBox
+                                            x:Name="ParkXBox"
+                                            Header="停车 X（mm）"
+                                            Tag="ParkX"
+                                            Style="{StaticResource ParameterBox}"
+                                            ValueChanged="Parameter_Changed"
+                                            LostFocus="Parameter_LostFocus"
+                                            SmallChange="10" />
+                                        <NumberBox
+                                            x:Name="ParkYBox"
+                                            Grid.Column="1"
+                                            Header="停车 Y（mm）"
+                                            Tag="ParkY"
+                                            Style="{StaticResource ParameterBox}"
+                                            ValueChanged="Parameter_Changed"
+                                            LostFocus="Parameter_LostFocus"
+                                            SmallChange="10" />
+                                    </Grid>
+                                </StackPanel>
+                                <CheckBox
+                                    x:Name="EmitM17Check"
+                                    Content="结束时输出 M17，再输出 M30"
+                                    IsChecked="{x:Bind ViewModel.EmitM17, Mode=TwoWay}" />
+                                <TextBlock Text="M17 沿用现场样例。播放展示编程运动，未模拟 M17 和换刀内部动作。" Style="{StaticResource EfMicroMetaStyle}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Expander>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <Border Grid.Row="2" BorderBrush="{ThemeResource EfRuleBrush}" BorderThickness="0,1,0,0" Padding="10,7">
+                    <TextBlock
+                        Text="{x:Bind ViewModel.ParameterSummaryText, Mode=OneWay}"
+                        Style="{StaticResource EfMicroMetaStyle}"
+                        Typography.NumeralAlignment="Tabular"
+                        TextWrapping="Wrap" />
+                </Border>
+            </Grid>
+        </Grid>
+    </Border>
+</UserControl>

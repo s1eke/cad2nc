@@ -10,6 +10,5 @@
   <ItemGroup><Using Include="Xunit" /></ItemGroup>
   <ItemGroup>
     <Compile Include="../../src/Cad2Nc.App/TitleBarRegionGeometry.cs" Link="TitleBarRegionGeometry.cs" />
-    <Compile Include="../../src/Cad2Nc.App/NumberInputNormalizer.cs" Link="NumberInputNormalizer.cs" />
   </ItemGroup>
 </Project>

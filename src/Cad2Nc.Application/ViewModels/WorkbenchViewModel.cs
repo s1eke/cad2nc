@@ -22,11 +22,15 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     private readonly HashSet<string> selectedContourIdSet = new(StringComparer.Ordinal);
     private CadDocument? trackedDocument;
     private NcDocument? trackedNcDocument;
+    private NcDocument? parameterNcDocument;
+    private string diagnosticCacheKey = "";
+    private bool returnedFromToolpathOrder;
     private ConversionConfig configurationBaseline;
     private bool disposed;
 
     [ObservableProperty] private AppPage activePage = AppPage.Workbench;
     [ObservableProperty] private TransientNotice? currentNotice;
+    [ObservableProperty] private string settingsErrorText = "";
     [ObservableProperty] private bool isResultsDrawerOpen;
     [ObservableProperty] private bool isResultsExpanded;
     [ObservableProperty] private WorkbenchResultRoute activeResultRoute = WorkbenchResultRoute.Diagnostics;
@@ -44,6 +48,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     [ObservableProperty] private PlaybackViewState playbackState = PlaybackViewState.Empty;
     [ObservableProperty] private IReadOnlyList<SheetChoiceItem> sheetChoices = [new(null, "自动识别唯一母板")];
     [ObservableProperty] private IReadOnlyList<GuideCardItem> guideCards = Array.Empty<GuideCardItem>();
+    [ObservableProperty] private IReadOnlyList<NcParameterDisplayItem> externalNcParameters = Array.Empty<NcParameterDisplayItem>();
 
     public WorkbenchViewModel(WorkbenchSession session, UiInteractionGate? gate = null)
     {
@@ -68,6 +73,9 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     }
 
     public event EventHandler<RecoveryNavigationEventArgs>? RecoveryNavigationRequested;
+    public event EventHandler? ContourFilterApplied;
+
+    public bool IsFilteringContours { get; private set; }
 
     public WorkbenchSession Session { get; }
     public UiInteractionGate Gate { get; }
@@ -244,6 +252,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
             Session.CurrentView = Session.CurrentView with { Theme = sanitized };
             TryPersistStore("主题偏好未保存");
             OnPropertyChanged(nameof(Theme));
+            OnPropertyChanged(nameof(ThemeIndex));
         }
     }
 
@@ -449,6 +458,9 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
             return true;
         }
 
+        if (field == nameof(ToolConfig.LengthOffset))
+            FollowToolOffset = false;
+
         if (field is nameof(ToolConfig.ToolNumber) or nameof(ToolConfig.LengthOffset) or nameof(MachiningConfig.SpindleSpeed))
         {
             if (Math.Truncate(normalized) != normalized || normalized < int.MinValue || normalized > int.MaxValue)
@@ -518,6 +530,49 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     public void ShowNotice(string title, string message, NoticeSeverity severity, string? actionLabel = null, string? actionTarget = null)
     {
         CurrentNotice = new TransientNotice(title, message, severity, actionLabel, actionTarget);
+        if (ActivePage == AppPage.Settings)
+        {
+            if (severity == NoticeSeverity.Error) ReportSettingsError(message);
+            else if (severity == NoticeSeverity.Success) ClearSettingsError();
+        }
+    }
+
+    public void ReportSettingsError(string message) => SettingsErrorText = message ?? "";
+    public void ClearSettingsError() => SettingsErrorText = "";
+
+    public void SetConfigurationSource(string name, ConversionConfig config, bool resetFollow = true)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        configurationBaseline = config;
+        ConfigurationName = name;
+        if (resetFollow)
+            FollowToolOffset = config.Tool.ToolNumber == config.Tool.LengthOffset;
+        OnPropertyChanged(nameof(IsConfigurationCustomized));
+        OnPropertyChanged(nameof(MachineConfigurationSummary));
+    }
+
+    public void ApplyImportedPreset(ParameterPreset preset)
+    {
+        ArgumentNullException.ThrowIfNull(preset);
+        ApplyNamedConfiguration(preset);
+        ShowNotice("参数配置已应用", "可使用撤销恢复；需要复用时可在设置中导出参数。", NoticeSeverity.Success);
+    }
+
+    public void SetSelectedContours(IEnumerable<string> ids)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        selectedContourIdSet.Clear();
+        SelectedContourIds.Clear();
+        foreach (var id in ids)
+        {
+            if (selectedContourIdSet.Add(id))
+                SelectedContourIds.Add(id);
+        }
+        foreach (var row in Session.Contours)
+            row.IsFocused = selectedContourIdSet.Contains(row.Id);
+        OnPropertyChanged(nameof(HasSelectedContours));
+        NotifySelectionProjections();
+        NotifyContourCommandsCanExecuteChanged();
     }
 
     [RelayCommand]
@@ -544,6 +599,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
         NarrowActivePanel = null;
         OnPropertyChanged(nameof(IsAdvancedMode));
         OnPropertyChanged(nameof(IsSimpleMode));
+        OnPropertyChanged(nameof(WorkModeIndex));
         OnPropertyChanged(nameof(ModeSwitchLabel));
         OnPropertyChanged(nameof(ModeIndicatorText));
         OnPropertyChanged(nameof(OpenFileLabel));
@@ -606,23 +662,23 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     }
 
     // Contour selection & action commands
-    public void SetSelectedContours(IEnumerable<string> ids)
-    {
-        ArgumentNullException.ThrowIfNull(ids);
-        selectedContourIdSet.Clear();
-        SelectedContourIds.Clear();
-        foreach (var id in ids)
-        {
-            if (selectedContourIdSet.Add(id))
-                SelectedContourIds.Add(id);
-        }
-        foreach (var row in Session.Contours)
-            row.IsFocused = selectedContourIdSet.Contains(row.Id);
-        OnPropertyChanged(nameof(HasSelectedContours));
-        NotifyContourCommandsCanExecuteChanged();
-    }
-
     private bool CanModifySelectedContours() => CanEditContours && SelectedContourIds.Count > 0;
+    private bool CanModifyVisibleContours() => CanEditContours && FilteredContours.Count > 0;
+
+    [RelayCommand(CanExecute = nameof(CanModifyVisibleContours))]
+    private void IncludeVisibleContours() =>
+        Session.SetIncluded(FilteredContours.Select(c => c.Id).ToArray(), true);
+
+    [RelayCommand(CanExecute = nameof(CanModifyVisibleContours))]
+    private void ExcludeVisibleContours() =>
+        Session.SetIncluded(FilteredContours.Select(c => c.Id).ToArray(), false);
+
+    [RelayCommand(CanExecute = nameof(CanModifyVisibleContours))]
+    private void IncludeVisiblePartsOnly()
+    {
+        Session.SetIncluded(FilteredContours.Where(c => c.IsOuterCandidate).Select(c => c.Id).ToArray(), false);
+        Session.SetIncluded(FilteredContours.Where(c => !c.IsOuterCandidate).Select(c => c.Id).ToArray(), true);
+    }
 
     [RelayCommand(CanExecute = nameof(CanModifySelectedContours))]
     private void IncludeSelectedContours()
@@ -898,9 +954,39 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     }
 
     // Partial property change hooks
+    partial void OnActivePageChanged(AppPage value)
+    {
+        OnPropertyChanged(nameof(IsWorkbenchPage));
+        OnPropertyChanged(nameof(IsGuidePage));
+        OnPropertyChanged(nameof(IsSettingsPage));
+        if (value == AppPage.Guide)
+            GuideCards = BuildGuideCards();
+    }
+    partial void OnIsResultsDrawerOpenChanged(bool value)
+    {
+        OnPropertyChanged(nameof(SimplePreviewNcLabel));
+    }
+    partial void OnIsSimpleContoursExpandedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(SimpleContourToggleArrow));
+        OnPropertyChanged(nameof(ShowSimpleContourPicker));
+    }
+    partial void OnShowToolpathOrderChanged(bool value)
+    {
+        if (value && !Session.CanExport)
+        {
+            ShowToolpathOrder = false;
+            return;
+        }
+        returnedFromToolpathOrder = false;
+        ApplyContourFilter();
+        OnPropertyChanged(nameof(IsAllContoursMode));
+        OnPropertyChanged(nameof(ContourListCountText));
+    }
     partial void OnContourSearchTextChanged(string value) => ApplyContourFilter();
     partial void OnSelectedLayerFilterChanged(string value) => ApplyContourFilter();
     partial void OnCurrentNoticeChanged(TransientNotice? value) => OnPropertyChanged(nameof(StatusBarText));
+    partial void OnSettingsErrorTextChanged(string value) => OnPropertyChanged(nameof(HasSettingsError));
     partial void OnFollowToolOffsetChanged(bool value)
     {
         if (!value || Gate.IsConfigurationBlocked || Session.IsNcDocument) return;
@@ -933,16 +1019,19 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     private void OnContoursCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         if (disposed) return;
+        SyncContoursEditable();
         ApplyContourFilter();
         OnPropertyChanged(nameof(IncludedContourCount));
         OnPropertyChanged(nameof(TotalContourCount));
         OnPropertyChanged(nameof(SelectionSummaryText));
+        NotifySelectionProjections();
     }
 
     private void OnPlaybackPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (disposed) return;
         RefreshPlaybackState();
+        NotifyPlaybackProjections();
         TogglePlaybackCommand.NotifyCanExecuteChanged();
         ResetPlaybackCommand.NotifyCanExecuteChanged();
     }
@@ -950,6 +1039,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     private void OnGatePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (disposed) return;
+        SyncContoursEditable();
         OnPropertyChanged(nameof(CanEditContours));
         OnPropertyChanged(nameof(AreParametersEnabled));
         OnPropertyChanged(nameof(CanEditOriginMode));
@@ -958,10 +1048,21 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanSaveTask));
         OnPropertyChanged(nameof(CanExport));
         OnPropertyChanged(nameof(CanCopyNc));
+        OnPropertyChanged(nameof(CanPrintLabels));
+        OnPropertyChanged(nameof(CanEditSettingsPreferences));
         OnPropertyChanged(nameof(CanManageSettingsParameters));
         OnPropertyChanged(nameof(CanSaveStartupConfig));
         OnPropertyChanged(nameof(CanExportReusableConfig));
+        OnPropertyChanged(nameof(SimpleHeroActionEnabled));
+        OnPropertyChanged(nameof(CanExecuteSimpleRegenerate));
         NotifyAllCommandsCanExecuteChanged();
+    }
+
+    private void SyncContoursEditable()
+    {
+        var editable = CanEditContours;
+        foreach (var row in Session.Contours)
+            row.IsEditable = editable;
     }
 
     private void SynchronizeFromSession(bool forceDocumentRefresh)
@@ -1003,7 +1104,23 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
             ApplyContourFilter();
         }
 
+        if (ShowToolpathOrder && !Session.CanExport)
+        {
+            returnedFromToolpathOrder = true;
+            ShowToolpathOrder = false;
+        }
+        else if (Session.CanExport)
+        {
+            returnedFromToolpathOrder = false;
+        }
+
+        UpdateContourOrderLabels();
+        SyncContoursEditable();
+        if (ShowToolpathOrder && Session.CanExport)
+            ApplyContourFilter();
+
         RebuildDiagnosticGroups();
+        RebuildExternalNcParameters();
 
         var occurrences = DiagnosticGroups.Sum(group => group.OccurrenceCount);
         var highest = DiagnosticGroups.Count == 0
@@ -1011,11 +1128,51 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
             : DiagnosticGroups.Max(group => group.Severity);
         UiState = WorkbenchUiState.Create(Session, DiagnosticGroups.Count, occurrences, highest);
         SimpleAlert = BuildSimpleAlertState();
-        GuideCards = BuildGuideCards();
+        if (ActivePage == AppPage.Guide)
+            GuideCards = BuildGuideCards();
         RefreshPlaybackState();
 
         NotifySessionProjections();
+        NotifyExtendedProjections();
         NotifyAllCommandsCanExecuteChanged();
+    }
+
+    private void UpdateContourOrderLabels()
+    {
+        var orders = Session.CanExport && Session.Plan is { } plan
+            ? plan.Toolpaths.Select((path, index) => (path.ContourId, Order: index + 1))
+                .GroupBy(item => item.ContourId)
+                .ToDictionary(group => group.Key, group => group.Min(item => item.Order), StringComparer.Ordinal)
+            : new Dictionary<string, int>(StringComparer.Ordinal);
+        var layerCount = Session.CanExport && Session.Plan is { } exportedPlan
+            ? NcGenerator.DepthPasses(exportedPlan.Config).Count
+            : 0;
+        foreach (var row in Session.Contours)
+            row.ToolpathOrderText = orders.TryGetValue(row.Id, out var order)
+                ? $"#{order:D2} │ {layerCount} 遍"
+                : "";
+    }
+
+    private void RebuildExternalNcParameters()
+    {
+        var document = Session.NcDocument;
+        if (ReferenceEquals(document, parameterNcDocument)) return;
+        parameterNcDocument = document;
+        if (document is null)
+        {
+            ExternalNcParameters = Array.Empty<NcParameterDisplayItem>();
+            return;
+        }
+        var rows = document.Parameters.Select(p => new NcParameterDisplayItem(p.Name, $"{p.Value} │ 第 {p.LineIndex + 1} 行")).ToList();
+        if (document.Program?.Bounds is { } bounds)
+        {
+            rows.Add(new("X 范围", $"{bounds.MinX:0.###} ～ {bounds.MaxX:0.###} mm"));
+            rows.Add(new("Y 范围", $"{bounds.MinY:0.###} ～ {bounds.MaxY:0.###} mm"));
+            rows.Add(new("Z 范围", bounds.MinZ is { } minZ && bounds.MaxZ is { } maxZ ? $"{minZ:0.###} ～ {maxZ:0.###} mm（已知位置）" : "未指定"));
+        }
+        rows.Add(new("刀具直径／材料／留量／实际安全高度", "未提供；不能由程序坐标可靠还原"));
+        rows.Add(new("坐标说明", "显示程序编写的工件坐标，不模拟机床偏置表或刀长表"));
+        ExternalNcParameters = rows.AsReadOnly();
     }
 
     private void RebuildLayersAndSheetChoices()
@@ -1042,32 +1199,72 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
         var layer = SelectedLayerFilter;
         var filterByLayer = !string.IsNullOrEmpty(layer) && !string.Equals(layer, AllLayersLabel, StringComparison.Ordinal);
 
-        FilteredContours.Clear();
-        foreach (var row in Session.Contours)
+        IEnumerable<ContourRow> rows = Session.Contours.Where(row =>
+            (!filterByLayer || string.Equals(row.Layer, layer, StringComparison.Ordinal)) &&
+            (string.IsNullOrEmpty(query) ||
+             row.Id.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+             row.Layer.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+             row.SizeText.Contains(query, StringComparison.OrdinalIgnoreCase)));
+
+        if (ShowToolpathOrder && Session.CanExport && Session.Plan is { } plan)
         {
-            if (filterByLayer && !string.Equals(row.Layer, layer, StringComparison.Ordinal))
-                continue;
-            if (!string.IsNullOrEmpty(query) &&
-                !row.Id.Contains(query, StringComparison.OrdinalIgnoreCase) &&
-                !row.Layer.Contains(query, StringComparison.OrdinalIgnoreCase) &&
-                !row.SizeText.Contains(query, StringComparison.OrdinalIgnoreCase))
-                continue;
-            FilteredContours.Add(row);
+            var order = plan.Toolpaths
+                .Select((path, index) => (path.ContourId, index))
+                .GroupBy(x => x.ContourId)
+                .ToDictionary(group => group.Key, group => group.Min(x => x.index), StringComparer.Ordinal);
+            rows = rows.Where(row => order.ContainsKey(row.Id)).OrderBy(row => order[row.Id]);
         }
+
+        IsFilteringContours = true;
+        try
+        {
+            FilteredContours.Clear();
+            foreach (var row in rows)
+                FilteredContours.Add(row);
+        }
+        finally
+        {
+            IsFilteringContours = false;
+        }
+
+        ContourFilterApplied?.Invoke(this, EventArgs.Empty);
+        NotifySelectionProjections();
+        NotifyContourCommandsCanExecuteChanged();
     }
 
     private void RebuildDiagnosticGroups()
     {
+        var key = string.Join("\n", Session.Diagnostics.Select(d => $"{d.Code}|{d.Severity}|{d.ContourId}|{d.Count}|{d.Message}"))
+            + "|NC|" + Session.NcDocument?.SourcePath + Session.NcDocument?.PlaybackError
+            + string.Join("\n", Session.NcDocument?.Notices.Select(n => $"{n.LineIndex}|{n.Message}") ?? []);
+        if (key == diagnosticCacheKey) return;
+        diagnosticCacheKey = key;
+
         DiagnosticGroups.Clear();
         if (Session.IsNcDocument && Session.NcDocument is { } ncDoc)
         {
-            foreach (var notice in ncDoc.Notices)
+            foreach (var group in ncDoc.Notices.GroupBy(notice => notice.Message))
             {
-                var summary = notice.LineIndex is { } line ? $"第 {line + 1} 行：{notice.Message}" : notice.Message;
+                var count = group.Count();
+                var lines = group.Where(notice => notice.LineIndex is not null)
+                    .Select(notice => notice.LineIndex!.Value + 1)
+                    .Distinct().Order().ToArray();
+                var first = group.First();
+                var summary = count == 1 && first.LineIndex is { } line
+                    ? $"第 {line + 1} 行：{first.Message}"
+                    : count > 1 ? $"{first.Message}（共 {count} 项）" : first.Message;
+                var location = lines.Length == 0 ? "" : $"\n\n出现行：{string.Join("、", lines)}";
+                var details = count > 1 ? $"原始出现 {count} 次{location}\n\n{first.Message}" : first.Message;
                 DiagnosticGroups.Add(new DiagnosticGroupItem(
-                    "nc.notice", "NC 解析提示", summary,
-                    "该提示来自外部 NC 只读解析器，请结合程序原文核对。",
-                    DiagnosticSeverity.Information, 1, null, [], ""));
+                    "nc.notice", "NC 解析提示", summary, details,
+                    DiagnosticSeverity.Information, count, null, [], "",
+                    lines.Select(line => line - 1).ToImmutableArray()));
+            }
+            if (ncDoc.PlaybackError is { } error)
+            {
+                DiagnosticGroups.Add(new DiagnosticGroupItem(
+                    "nc.playback_error", "轨迹无法预览", "轨迹无法预览", error,
+                    DiagnosticSeverity.Warning, 1, null, [], ""));
             }
             return;
         }
@@ -1075,9 +1272,15 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
         foreach (var grouped in InspectionService.GroupDiagnostics(Session.Diagnostics))
         {
             var (title, guidance) = InspectionService.DiagnosticGuidance(grouped);
-            var summary = grouped.Code.StartsWith("reader.", StringComparison.Ordinal)
-                ? $"共 {grouped.Count} 项图纸读取提示，请对照原图核对。"
-                : grouped.Message.Replace("open or invalid linework", "未闭合或无效边线", StringComparison.Ordinal);
+            var summary = grouped.Code switch
+            {
+                "reader.unsupported" => $"CAD 兼容性诊断 │ {grouped.Count} 项，请核对图纸完整性",
+                "reader.notice" => $"CAD 读取提示 │ {grouped.Count} 项",
+                "reader.reference" => $"CAD 非图形对象与引用提示 │ {grouped.Count} 项",
+                _ => grouped.Count > 1
+                    ? $"{grouped.Message.Replace("open or invalid linework", "未闭合或无效边线", StringComparison.Ordinal)}（共 {grouped.Count} 项）"
+                    : grouped.Message.Replace("open or invalid linework", "未闭合或无效边线", StringComparison.Ordinal)
+            };
             var details = grouped.Remedy ?? guidance;
             DiagnosticGroups.Add(new DiagnosticGroupItem(
                 grouped.Code, title, summary, details,
@@ -1141,6 +1344,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     {
         var c = Session.Config;
         var current = Session.Document is not null;
+        var actionEnabled = !Session.IsBusy;
         var origin = current && Session.Plan is { } p && !Session.HasStalePlan
             ? $"G54 对应 CAD ({p.Origin.X:0.###}, {p.Origin.Y:0.###}) mm"
             : OriginDescriptionText;
@@ -1149,31 +1353,31 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
         [
             new(1, "TOOL & OFFSET", "刀号与刀长补偿",
                 "刀号 T 用于选择机床刀具，H 用于调用刀长补偿表；两者可以不同。请对照实际装刀和补偿表设置。“H 跟随刀号”只帮助输入，不读取机床。",
-                current ? $"T{c.Tool.ToolNumber} / H{c.Tool.LengthOffset}" : null, nameof(ToolConfig.ToolNumber)),
+                current ? $"T{c.Tool.ToolNumber} / H{c.Tool.LengthOffset}" : null, nameof(ToolConfig.ToolNumber), current, actionEnabled),
             new(2, "DIAMETER & ALLOWANCE", "刀具直径与封边吃料",
-                "刀径应与实际刀具一致，用于计算刀心路线。封边吃料让外侧零件成品边内缩、内孔成品边外扩，再计算刀具半径补偿。",
-                current ? $"刀径 {c.Tool.Diameter:0.###} mm │ 封边吃料 {c.Machining.EdgeAllowance:0.###} mm" : null, nameof(ToolConfig.Diameter)),
+                "刀径应与实际刀具一致，用于计算刀心路线。封边吃料让外侧零件成品边内缩、内孔成品边外扩，再计算刀具半径补偿。刀路始终由软件预先补偿；宝元 LNC 现场格式不输出 G40，通用 Fanuc 旧版保留 G40，任何模式都不能再叠加 G41/G42。",
+                current ? $"刀径 {c.Tool.Diameter:0.###} mm │ 封边吃料 {c.Machining.EdgeAllowance:0.###} mm" : null, nameof(ToolConfig.Diameter), current, actionEnabled),
             new(3, "SPEED & FEED", "转速、进给与方向",
-                "主轴转速、切削进给和下刀进给应结合刀具、材料与机床能力设置。软件数值校验不代表工艺适合具体机床。",
-                current ? $"主轴 {c.Machining.SpindleSpeed} r/min │ 切削 {c.Machining.CuttingFeed:0.###} mm/min │ 下刀 {c.Machining.PlungeFeed:0.###} mm/min" : null, nameof(MachiningConfig.SpindleSpeed)),
+                "主轴转速、切削进给和下刀进给应结合刀具、材料与机床能力设置。主轴旋转方向和轮廓走刀方向分别设置；软件数值校验不代表工艺适合具体机床。",
+                current ? $"主轴 {c.Machining.SpindleSpeed} r/min │ 切削 {c.Machining.CuttingFeed:0.###} mm/min │ 下刀 {c.Machining.PlungeFeed:0.###} mm/min" : null, nameof(MachiningConfig.SpindleSpeed), current, actionEnabled),
             new(4, "MACHINE & WORKPIECE", "机床配置与工件",
-                "宝元配置以板底／垫板上表面为 Z0，默认板厚 17 mm；通用 Fanuc 旧版以板面为 Z0。切换机床会应用内置参数，可撤销。",
-                current ? ConfigurationDefaults.Name(c.Machine.Profile) + $" │ 板厚 {c.Machining.BoardThickness:0.###} mm" : null, nameof(MachineConfig.Profile)),
+                "宝元配置以板底／垫板上表面为 Z0，默认板厚 17 mm；通用 Fanuc 旧版以板面为 Z0。切换机床会应用内置参数，可撤销。板厚、Z 基准、原点、刀具和机床输出均可单独调整。启动默认值在设置中保存，每份任务保留自己的参数与母板原点。",
+                current ? ConfigurationDefaults.Name(c.Machine.Profile) + $" │ 板厚 {c.Machining.BoardThickness:0.###} mm" : null, nameof(MachineConfig.Profile), current, actionEnabled),
             new(5, "DEPTH & SKIN", "深度与留皮",
-                "目标 Z 是绝对工件坐标。留皮厚度大于 0 时，先完成所有路线的留皮层，再完成最终层；留皮为 0 时按当前机床配置的默认深度策略加工。",
-                current ? $"板面 Z{c.SurfaceZ:0.###} → 目标 Z{c.Machining.CuttingDepth:0.###} mm │ {FormatLeaveSkinSummary(c)}" : null, nameof(MachiningConfig.CuttingDepth)),
+                "目标 Z 是绝对工件坐标。留皮厚度大于 0 时，先完成所有路线的留皮层，再完成最终层；留皮为 0 时按当前机床配置的默认深度策略加工。板底 Z0、板厚 17 mm 时，目标 Z−0.10 表示切穿后再下切 0.1 mm；留皮 0.5 mm 时留皮层位于 Z0.5，最终层位于 Z−0.1。",
+                current ? $"板面 Z{c.SurfaceZ:0.###} → 目标 Z{c.Machining.CuttingDepth:0.###} mm │ {FormatLeaveSkinSummary(c)}" : null, nameof(MachiningConfig.CuttingDepth), current, actionEnabled),
             new(6, "RAMP ENTRY", "斜向下刀",
-                "斜坡沿补偿后的闭合刀心路线逐渐下降，到达目标 Z 后再完整走一圈，使入口段也加工到底。",
-                current ? (c.Machining.EntryMode == EntryMode.Ramp ? $"斜坡 {c.Machining.RampLength:0.###} mm │ {c.Machining.RampFeed:0.###} mm/min" : "垂直下刀") : null, nameof(MachiningConfig.EntryMode)),
+                "斜坡沿补偿后的闭合刀心路线逐渐下降；跨过顶点继续，短轮廓可绕行多圈。到达目标 Z 后再完整走一圈，使入口段也加工到底。分层时从上一层深度开始下一段斜坡。斜坡长度与进给可以调整，也可选择垂直下刀。",
+                current ? (c.Machining.EntryMode == EntryMode.Ramp ? $"斜坡 {c.Machining.RampLength:0.###} mm │ {c.Machining.RampFeed:0.###} mm/min" : "垂直下刀") : null, nameof(MachiningConfig.EntryMode), current, actionEnabled),
             new(7, "SAFE Z & FIXTURE", "安全高度与装夹",
-                "安全高度是相对工件 Z0 的抬刀位置，应高于空移途中工件、压板和夹具。软件不检测夹具碰撞。",
-                current ? $"安全高度 Z{c.Machining.SafeZ:0.###} mm" : null, nameof(MachiningConfig.SafeZ)),
+                "安全高度是相对工件 Z0 的抬刀位置，应高于空移途中工件、压板和夹具。软件不知道现场装夹高度，也不检测夹具碰撞。",
+                current ? $"安全高度 Z{c.Machining.SafeZ:0.###} mm" : null, nameof(MachiningConfig.SafeZ), current, actionEnabled),
             new(8, "ORIGIN & UNITS", "工件原点与图纸单位",
-                "宝元默认使用指定母板左下角作为 G54 X0/Y0，也可填写 CAD 原点坐标；母板默认不参与切割，补偿刀路可以出现负 X/Y。",
-                origin, nameof(ConversionConfig.OriginMode)),
+                "宝元默认使用指定母板左下角作为 G54 X0/Y0，也可填写 CAD 原点坐标；这两种原点不随加工轮廓勾选变化。旧版模式使用所选刀心路线整体包围框左下角。母板默认不参与切割，补偿刀路可以出现负 X/Y。图纸单位未声明时按毫米读取并提示；外部 NC 按自身程序坐标显示。",
+                origin, nameof(ConversionConfig.OriginMode), current, actionEnabled),
             new(9, "CONTROLLER OUTPUT", "控制器与机床适配",
-                "机床输出可配置单独 T 刀号或 T + M06、程序外框、结束停车位置和 M17。",
-                null, nameof(MachineConfig.ToolChange))
+                "机床输出可配置单独 T 刀号或 T + M06、程序外框、结束停车位置和 M17。停车位置使用工件坐标，先抬 Z 再移 XY，期间保留刀长补偿。宝元 M17 沿用现场样例，未推断具体功能。预览展示编程轨迹和停车运动，未模拟 M17、换刀内部动作、机床偏置表或材料切除。",
+                null, nameof(MachineConfig.ToolChange), current, actionEnabled)
         ];
     }
 
@@ -1287,6 +1491,9 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
 
     private void NotifyContourCommandsCanExecuteChanged()
     {
+        IncludeVisibleContoursCommand.NotifyCanExecuteChanged();
+        ExcludeVisibleContoursCommand.NotifyCanExecuteChanged();
+        IncludeVisiblePartsOnlyCommand.NotifyCanExecuteChanged();
         IncludeSelectedContoursCommand.NotifyCanExecuteChanged();
         ExcludeSelectedContoursCommand.NotifyCanExecuteChanged();
         ToggleIncludeSelectedContoursCommand.NotifyCanExecuteChanged();

@@ -19,10 +19,12 @@ public sealed class ContourRow : ObservableObject
     private bool included;
     private CutSide side;
     private bool focused;
+    private bool editable = true;
     private string toolpathOrderText = "";
     public bool IsIncluded { get => included; set => SetProperty(ref included, value); }
     public CutSide Side { get => side; set => SetProperty(ref side, value); }
     public bool IsFocused { get => focused; set => SetProperty(ref focused, value); }
+    public bool IsEditable { get => editable; set => SetProperty(ref editable, value); }
     public string ToolpathOrderText { get => toolpathOrderText; set => SetProperty(ref toolpathOrderText, value ?? ""); }
     public ContourRow(Contour contour, ContourSelection selection)
     { Contour = contour; included = selection.Included; side = selection.Side; }
