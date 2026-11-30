@@ -234,6 +234,126 @@ public sealed class NcTests
         Assert.Equal("replacement", File.ReadAllText(output));
     }
 
+    [Fact]
+    public void PostProcessorFactoryResolvesControllerSpecificImplementations()
+    {
+        var fanuc = NcPostProcessorFactory.Create(MachineProfile.LegacyFanuc);
+        var lnc = NcPostProcessorFactory.Create(MachineProfile.LncRouter);
+
+        Assert.IsType<FanucPostProcessor>(fanuc);
+        Assert.IsType<LncPostProcessor>(lnc);
+        Assert.Equal(MachineProfile.LegacyFanuc, fanuc.Profile);
+        Assert.Equal(MachineProfile.LncRouter, lnc.Profile);
+        Assert.Throws<ArgumentOutOfRangeException>(() => NcPostProcessorFactory.Create((MachineProfile)999));
+    }
+
+    [Fact]
+    public void LncPostProcessorGenerateProgramEmitsCommentFreeMachineCodeAndDirectPlayback()
+    {
+        var config = ConfigurationDefaults.Lnc() with
+        {
+            Machining = ConfigurationDefaults.Lnc().Machining with { LeaveSkin = 1 }
+        };
+        var doc = PlannerTests.Document(
+            PlannerTests.Rectangle("SHEET", 0, 0, 1220, 2440, sheet: true),
+            PlannerTests.Rectangle("PART_A", 100, 100, 80, 60),
+            PlannerTests.Rectangle("PART_B", 300, 100, 80, 60));
+        var plan = ToolpathPlanner.Generate(new(doc, config, doc.DefaultSelection));
+
+        var generated = LncPostProcessor.Instance.GenerateProgram(plan, config, windowsLineEndings: true);
+        var parsed = NcPlaybackParser.ParseGenerated(generated.Code, config);
+
+        Assert.DoesNotContain('(', generated.MachineCode);
+        Assert.DoesNotContain(')', generated.MachineCode);
+        Assert.Equal(NcGenerator.FormatForMachine(generated.Code, config, windowsLineEndings: true), generated.MachineCode);
+        Assert.Equal(parsed.InitialPosition, generated.Playback.InitialPosition);
+        Assert.Equal(parsed.WorkCoordinateSystem, generated.Playback.WorkCoordinateSystem);
+        Assert.Equal(parsed.Bounds, generated.Playback.Bounds);
+        Assert.Equal(parsed.Motions.Length, generated.Playback.Motions.Length);
+        Assert.Equal(parsed.DurationSeconds, generated.Playback.DurationSeconds, 10);
+
+        var machineLines = generated.MachineCode.Split("\r\n");
+        for (var i = 0; i < parsed.Motions.Length; i++)
+        {
+            var expected = parsed.Motions[i];
+            var actual = generated.Playback.Motions[i];
+            Assert.Equal(expected.Start, actual.Start);
+            Assert.Equal(expected.End, actual.End);
+            Assert.Equal(expected.Kind, actual.Kind);
+            Assert.Equal(expected.FeedRate, actual.FeedRate);
+            Assert.Equal(expected.PathNumber, actual.PathNumber);
+            Assert.Equal(expected.PassNumber, actual.PassNumber);
+            Assert.Equal(expected.PassCount, actual.PassCount);
+            Assert.Equal(expected.PathLabel, actual.PathLabel);
+            Assert.Equal(expected.OperationNumber, actual.OperationNumber);
+            Assert.Equal(expected.OperationCount, actual.OperationCount);
+            Assert.Equal(expected.StartSeconds, actual.StartSeconds, 10);
+            Assert.Equal(expected.DurationSeconds, actual.DurationSeconds, 10);
+            Assert.InRange(actual.LineIndex, 0, machineLines.Length - 1);
+            Assert.False(string.IsNullOrWhiteSpace(machineLines[actual.LineIndex]));
+        }
+    }
+
+    [Fact]
+    public void FanucPostProcessorGenerateProgramMatchesParsedPlaybackAndLines()
+    {
+        var config = new ConversionConfig
+        {
+            Machining = new() { CuttingDepth = -4.5, MaxStepDown = 2, EntryMode = EntryMode.Vertical },
+            Machine = new() { ParkAtEnd = true, ParkX = 10, ParkY = 20, ParkZ = 30 }
+        };
+        var plan = Plan(config);
+
+        var generated = FanucPostProcessor.Instance.GenerateProgram(plan, config);
+        var parsed = NcPlaybackParser.ParseGenerated(generated.Code, config);
+
+        Assert.Equal(generated.Code, generated.MachineCode);
+        Assert.Equal(parsed.InitialPosition, generated.Playback.InitialPosition);
+        Assert.Equal(parsed.Motions.Length, generated.Playback.Motions.Length);
+        Assert.Equal(parsed.DurationSeconds, generated.Playback.DurationSeconds, 10);
+        for (var i = 0; i < parsed.Motions.Length; i++)
+        {
+            Assert.Equal(parsed.Motions[i].Start, generated.Playback.Motions[i].Start);
+            Assert.Equal(parsed.Motions[i].End, generated.Playback.Motions[i].End);
+            Assert.Equal(parsed.Motions[i].LineIndex, generated.Playback.Motions[i].LineIndex);
+            Assert.Equal(parsed.Motions[i].OperationNumber, generated.Playback.Motions[i].OperationNumber);
+            Assert.Equal(parsed.Motions[i].OperationCount, generated.Playback.Motions[i].OperationCount);
+        }
+    }
+
+    [Theory]
+    [InlineData(EntryMode.Vertical)]
+    [InlineData(EntryMode.Ramp)]
+    public void AxisQuantizationUsesAwayFromZeroConsistentlyForVerticalAndRamp(EntryMode entryMode)
+    {
+        var config = ConfigurationDefaults.Lnc() with
+        {
+            OriginMode = OriginMode.ToolpathMinimum,
+            Machining = ConfigurationDefaults.Lnc().Machining with
+            {
+                EntryMode = entryMode,
+                RampLength = 10,
+                PrioritizePartStability = false
+            }
+        };
+        var basePlan = Plan(config);
+        // 0.0025 and 10.0025 are exact half-way midpoints at 0.001 mm resolution:
+        // IEEE ToEven would round 0.0025 -> 0.002, whereas AwayFromZero rounds 0.0025 -> 0.003.
+        var route = new Toolpath("MID", "CUT",
+            [new(0.0025, 0.0025), new(20.0025, 0.0025), new(20.0025, 20.0025), new(0.0025, 20.0025), new(0.0025, 0.0025)],
+            2, config.Machining.CutDirection);
+        var plan = basePlan with { Toolpaths = [route] };
+
+        Assert.Equal(0.003, RouteGeometryHelper.Quantize(0.0025));
+        Assert.Equal(20.003, RouteGeometryHelper.Quantize(20.0025));
+
+        var code = NcGenerator.Generate(plan, config);
+        Assert.Contains("X0.003 Y0.003", code);
+        Assert.Contains("X20.003 Y0.003", code);
+        Assert.DoesNotContain("X0.002", code);
+        Assert.DoesNotContain("X20.002", code);
+    }
+
     private sealed class TemporaryFolder : IDisposable
     {
         public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cad2nc-test-" + Guid.NewGuid().ToString("N"));

@@ -56,7 +56,7 @@ public static class BatchNcGenerator
         }
         foreach (var diagnostic in document.Diagnostics) AddUniqueDiagnostic(diagnostic);
 
-        var sheets = ToolpathPlanner.FindSheetCandidates(document);
+        var sheets = SheetGeometry.FindSheetCandidates(document);
         if (sheets.Count == 0)
         {
             AddUniqueDiagnostic(new("batch.no_sheets", "未找到可用于分板的轴向矩形母板。", DiagnosticSeverity.Error,
@@ -74,8 +74,6 @@ public static class BatchNcGenerator
         var preparedSheets = sheets.ToDictionary(sheet => sheet.Id,
             sheet => PreparedGeometryFactory.Prepare(sheetGeometry[sheet.Id]), StringComparer.Ordinal);
 
-        // Assign every non-stock contour to exactly one board. An overlap is unsafe to
-        // guess, while an orphan contour is reported so the caller can fix the drawing.
         foreach (var contour in document.Contours.Where(c => !sheetIds.Contains(c.Id)))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -105,15 +103,11 @@ public static class BatchNcGenerator
             }
         }
 
-        // Overlapping stock rectangles make containment ambiguous even when no part is
-        // currently inside the overlap; reject them before generating any partial output.
         for (var i = 0; i < sheets.Count; i++)
         for (var j = i + 1; j < sheets.Count; j++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            // Touching stock edges are valid in a CAD layout; only a positive-area
-            // intersection makes board assignment ambiguous.
-            if (sheetGeometry[sheets[i].Id].Intersection(sheetGeometry[sheets[j].Id]).Area > 1e-9)
+            if (sheetGeometry[sheets[i].Id].Intersection(sheetGeometry[sheets[j].Id]).Area > GeometryTolerances.OverlappingSheetAreaEpsilon)
                 AddUniqueDiagnostic(new("batch.overlapping_sheets",
                     $"母板 {sheets[i].Id}/{sheets[j].Id} 相交，无法安全分组。", DiagnosticSeverity.Error,
                     RelatedField: "SheetContourId", RelatedContourIds: [sheets[i].Id, sheets[j].Id],
@@ -156,15 +150,11 @@ public static class BatchNcGenerator
                         DiagnosticSeverity.Warning, sheet.Id, RelatedField: "Contours"));
                     continue;
                 }
-                // Preserve plan-level safety guidance in the batch result as
-                // well as on each generated program, deduplicated so document-level
-                // diagnostics and shared warnings are not repeated once per board.
                 foreach (var diagnostic in plan.Diagnostics.Where(d => d.Severity != DiagnosticSeverity.Error))
                     AddUniqueDiagnostic(diagnostic);
-                var code = NcGenerator.Generate(plan, config);
-                var playback = NcPlaybackParser.ParseGenerated(code, config);
+                var generated = NcGenerator.GenerateProgram(plan, config);
                 var index = programs.Count + 1;
-                programs.Add(new(sheet.Id, $"{stem}_{index:00}.nc", plan, code, playback));
+                programs.Add(new(sheet.Id, $"{stem}_{index:00}.nc", plan, generated.Code, generated.Playback));
             }
             catch (ToolpathGenerationException error)
             {
@@ -186,21 +176,121 @@ public static class BatchNcGenerator
         return new(programs.ToImmutable(), diagnostics.ToImmutable());
     }
 
-    /// <summary>Writes every program atomically after validating the complete batch.</summary>
-    public static ImmutableArray<string> Write(string directory, BatchNcGenerationResult result)
+    /// <summary>
+    /// Writes every program batch-atomically: validates all targets upfront, stages all temporary
+    /// files on disk first, moves them into place while backing up any pre-existing destinations,
+    /// and rolls back all committed files if any move fails.
+    /// </summary>
+    public static ImmutableArray<string> Write(string directory, BatchNcGenerationResult result) =>
+        WriteCore(directory, result, static (source, destination) => File.Move(source, destination, overwrite: true));
+
+    internal static ImmutableArray<string> WriteCore(
+        string directory,
+        BatchNcGenerationResult result,
+        Action<string, string> moveFile)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         ArgumentNullException.ThrowIfNull(result);
+        ArgumentNullException.ThrowIfNull(moveFile);
         if (result.HasErrors) throw new InvalidOperationException("批量刀路包含错误，未写出任何 NC 文件。");
         if (!result.Succeeded) throw new InvalidOperationException("没有可写出的 NC 文件。");
-        Directory.CreateDirectory(directory);
-        var paths = ImmutableArray.CreateBuilder<string>(result.Programs.Length);
+
+        var fullDirectory = Path.GetFullPath(directory);
+        var entries = new List<(string Target, string FormattedCode, string TempPath)>(result.Programs.Length);
+        var seenTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         foreach (var program in result.Programs)
         {
-            var path = Path.Combine(directory, program.SuggestedFileName);
-            paths.Add(NcGenerator.WriteValidated(path, program.Plan, program.Code));
+            ArgumentNullException.ThrowIfNull(program);
+            ArgumentNullException.ThrowIfNull(program.Plan);
+            ArgumentNullException.ThrowIfNull(program.Code);
+            program.Plan.Config.Validate();
+            var candidatePath = Path.Combine(fullDirectory, program.SuggestedFileName);
+            var target = NcGenerator.ValidateOutputPath(candidatePath, program.Plan);
+            if (!seenTargets.Add(target))
+                throw new InvalidOperationException($"批量输出存在重复的目标文件：{Path.GetFileName(target)}。");
+            var formatted = NcGenerator.FormatForMachine(program.Code, program.Plan.Config, windowsLineEndings: true);
+            var targetDir = Path.GetDirectoryName(target);
+            if (string.IsNullOrEmpty(targetDir))
+                throw new ArgumentException("目标文件路径不能是根目录。", nameof(directory));
+            var tempPath = Path.Combine(targetDir, $".cad2nc.{Guid.NewGuid():N}.tmp");
+            entries.Add((target, formatted, tempPath));
         }
-        return paths.ToImmutable();
+
+        Directory.CreateDirectory(fullDirectory);
+        var stagedTemps = new List<string>(entries.Count);
+        var committed = new List<(string Target, string? BackupPath)>(entries.Count);
+        var backups = new List<string>(entries.Count);
+
+        try
+        {
+            // Phase 1: Stage and flush every temporary file before touching any destination.
+            foreach (var entry in entries)
+            {
+                var targetDir = Path.GetDirectoryName(entry.Target)!;
+                Directory.CreateDirectory(targetDir);
+                // Track before writing so partial temp files created prior to an encoding/IO error are also deleted.
+                stagedTemps.Add(entry.TempPath);
+                AtomicFile.WriteTemporaryFile(entry.TempPath, entry.FormattedCode, NcGenerator.StrictAscii);
+            }
+
+            // Phase 2: Move each staged file into place, backing up any pre-existing target so
+            // mid-batch failures can restore the entire directory to its pre-write state.
+            for (var i = 0; i < entries.Count; i++)
+            {
+                var entry = entries[i];
+                string? backupPath = null;
+                if (File.Exists(entry.Target))
+                {
+                    backupPath = Path.Combine(Path.GetDirectoryName(entry.Target)!, $".cad2nc.{Guid.NewGuid():N}.bak");
+                    File.Move(entry.Target, backupPath, overwrite: true);
+                    backups.Add(backupPath);
+                }
+                try
+                {
+                    moveFile(entry.TempPath, entry.Target);
+                    committed.Add((entry.Target, backupPath));
+                }
+                catch
+                {
+                    // Restore the current target's backup if the move failed after backing it up.
+                    if (backupPath is not null && File.Exists(backupPath))
+                    {
+                        try { File.Move(backupPath, entry.Target, overwrite: true); }
+                        catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
+                    }
+                    throw;
+                }
+            }
+
+            // Phase 3: All files are committed; remove temporary backups.
+            foreach (var backup in backups) AtomicFile.TryDelete(backup);
+
+            return entries.Select(e => e.Target).ToImmutableArray();
+        }
+        catch
+        {
+            // Roll back all committed destinations in reverse order.
+            for (var i = committed.Count - 1; i >= 0; i--)
+            {
+                var (target, backupPath) = committed[i];
+                if (backupPath is not null && File.Exists(backupPath))
+                {
+                    try { File.Move(backupPath, target, overwrite: true); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+                else
+                {
+                    AtomicFile.TryDelete(target);
+                }
+            }
+            // Remove any leftover staged temp files and backups.
+            foreach (var temp in stagedTemps) AtomicFile.TryDelete(temp);
+            foreach (var backup in backups) AtomicFile.TryDelete(backup);
+            throw;
+        }
     }
 
     private static string SanitizeStem(string value)

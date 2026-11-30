@@ -11,7 +11,8 @@ public sealed class CadImporter : ICadImporter
     private readonly ImportOptions options;
     public CadImporter(ImportOptions? options = null)
     {
-        this.options = options ?? new(); this.options.Validate();
+        this.options = options ?? new();
+        this.options.Validate();
     }
 
     public Task<CadImportResult> LoadAsync(string path, CancellationToken cancellationToken = default) =>
@@ -31,10 +32,12 @@ public sealed class CadImporter : ICadImporter
             var maximum = extension == ".dwg" ? options.Limits.MaxDwgFileBytes : options.Limits.MaxDxfFileBytes;
             if (stream.Length > maximum) throw new CadImportException($"{extension[1..].ToUpperInvariant()} file is {stream.Length} bytes; maximum is {maximum} bytes.");
             if (stream.Length == 0) throw new CadImportException("CAD file is empty.");
-            var hash = Convert.ToHexString(SHA256.HashData(stream)); stream.Position = 0;
+            var hash = Convert.ToHexString(SHA256.HashData(stream));
+            stream.Position = 0;
             cancellationToken.ThrowIfCancellationRequested();
             var messages = new Dictionary<(string Code, string Text, DiagnosticSeverity Severity, bool Confirm), int>();
-            var diagnosticBytes = 0L; var truncated = 0;
+            var diagnosticBytes = 0L;
+            var truncated = 0;
             void OnNotification(object? sender, NotificationEventArgs e)
             {
                 cancellationToken.ThrowIfCancellationRequested();

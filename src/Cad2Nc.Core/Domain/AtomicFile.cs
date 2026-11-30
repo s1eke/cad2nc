@@ -18,25 +18,33 @@ public static class AtomicFile
         var temporary = Path.Combine(directory, $".cad2nc.{Guid.NewGuid():N}.tmp");
         try
         {
-            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                using (var writer = new StreamWriter(stream, encoding, 4096, leaveOpen: true))
-                {
-                    writer.Write(text);
-                    writer.Flush();
-                }
-                stream.Flush(flushToDisk: true);
-            }
+            WriteTemporaryFile(temporary, text, encoding);
             File.Move(temporary, target, overwrite: true);
             return target;
         }
         catch
         {
             // Failure must preserve the old destination; remove only our own temporary file.
-            try { File.Delete(temporary); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            TryDelete(temporary);
             throw;
         }
+    }
+
+    internal static void WriteTemporaryFile(string temporaryPath, string text, Encoding encoding)
+    {
+        using var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        using (var writer = new StreamWriter(stream, encoding, 4096, leaveOpen: true))
+        {
+            writer.Write(text);
+            writer.Flush();
+        }
+        stream.Flush(flushToDisk: true);
+    }
+
+    internal static void TryDelete(string path)
+    {
+        try { File.Delete(path); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 }
