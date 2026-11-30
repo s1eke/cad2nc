@@ -493,11 +493,14 @@ public sealed partial class MainWindow : Window
         if (_session.IsBatchMode && _session.BatchResult is { } batch)
         {
             OriginSummary.Text = $"多母板 · {batch.Programs.Length} 个独立 G54";
-            PlanSummary.Text = string.Join("\n", batch.Programs.Select((program, index) =>
-                $"{index + 1}. {program.SheetContourId} · {program.Plan.Toolpaths.Length} 条路线 · {program.SuggestedFileName}"));
-            CutOrderSummary.Text = _session.SelectedBatchProgram is { } selected
-                ? $"当前预览母板 {selected.SheetContourId} · 可播放、复制该板 NC；导出时仍按母板分别生成独立 NC。"
-                : "全图静态预览 · 点击母板任意位置或列表项即可加载该板 NC 并播放。";
+            PlanSummary.Text = (_session.HasStalePlan ? "上次多母板结果已过期，请重新生成。\n" : "") +
+                string.Join("\n", batch.Programs.Select((program, index) =>
+                    $"{index + 1}. {program.SheetContourId} · {program.Plan.Toolpaths.Length} 条路线 · {program.SuggestedFileName}"));
+            CutOrderSummary.Text = _session.HasStalePlan
+                ? "设置已变化，旧的多母板结果不能切换预览或导出；请重新生成刀路。"
+                : _session.SelectedBatchProgram is { } selected
+                    ? $"当前预览母板 {selected.SheetContourId} · 可播放、复制该板 NC；导出时仍按母板分别生成独立 NC。"
+                    : "全图静态预览 · 点击母板任意位置或列表项即可加载该板 NC 并播放。";
             return;
         }
         var plan = _session.Plan;
@@ -744,7 +747,7 @@ public sealed partial class MainWindow : Window
     }
     private void Canvas_Picked(object? sender, ContourPickedEventArgs args)
     {
-        if (_session.IsBatchMode && _session.BatchResult?.Programs.Any(program =>
+        if (_session.IsBatchMode && !_session.HasStalePlan && _session.BatchResult?.Programs.Any(program =>
                 string.Equals(program.SheetContourId, args.Id, StringComparison.Ordinal)) == true)
         {
             _session.SelectBatchProgram(args.Id);

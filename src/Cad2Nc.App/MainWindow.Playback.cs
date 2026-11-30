@@ -88,8 +88,10 @@ public sealed partial class MainWindow
             batch ? Visibility.Collapsed : Visibility.Visible;
         if (batch)
         {
-            PlaybackStatusText.Text = "多母板结果请选择一块母板以预览 NC；导出时每块母板生成独立 NC。";
-            PlaybackPositionText.Text = "多母板静态预览";
+            PlaybackStatusText.Text = _session.HasStalePlan
+                ? "上次多母板结果已过期，请重新生成刀路后再预览或导出。"
+                : "多母板结果请选择一块母板以预览 NC；导出时每块母板生成独立 NC。";
+            PlaybackPositionText.Text = _session.HasStalePlan ? "多母板结果已过期" : "多母板静态预览";
             Preview.UpdatePlayback(null);
             return;
         }

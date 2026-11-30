@@ -167,8 +167,10 @@ internal sealed class WindowsBoardLabelPrinter : IBoardLabelPrinter
         }
         catch (Exception error)
         {
-            taskCreatedSource.TrySetResult(false);
+            // Fault completionSource before signaling taskCreatedSource so the awaiting
+            // continuation always observes the exception instead of racing past it.
             completionSource.TrySetException(error);
+            taskCreatedSource.TrySetResult(false);
         }
     }
 

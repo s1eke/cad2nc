@@ -204,6 +204,11 @@ public sealed partial class MainWindow
     private void BatchBoard_Click(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is not BatchNcProgram program) return;
+        if (!_session.IsBatchMode || _session.HasStalePlan)
+        {
+            ShowNotice("刀路已过期", "设置已变化，请重新生成刀路后再切换母板预览。", InfoBarSeverity.Warning);
+            return;
+        }
         _session.SelectBatchProgram(program.SheetContourId);
         _showResults = true;
         SelectResultRoute(WorkbenchResultRoute.Code);

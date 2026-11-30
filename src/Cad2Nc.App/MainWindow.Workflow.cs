@@ -144,7 +144,9 @@ public sealed partial class MainWindow
         ResultRangeText.Text = external ? $"{_session.NcLines.Count} 行 · 只读"
             : _session.Plan is { } plan ? $"{(_session.HasStalePlan ? "已过期 · " : "")}刀心范围 {plan.Bounds.Width:0.###} × {plan.Bounds.Height:0.###} mm"
             : _session.SelectedBatchProgram is { } selectedBatch
-                ? $"母板 {selectedBatch.SheetContourId} · {_session.NcLines.Count} 行"
+                ? $"{(_session.HasStalePlan ? "已过期 · " : "")}母板 {selectedBatch.SheetContourId} · {_session.NcLines.Count} 行"
+            : _session.IsBatchMode && _session.BatchResult is { } currentBatch
+                ? $"{(_session.HasStalePlan ? "已过期 · " : "")}多母板 · {currentBatch.Programs.Length} 块"
                 : "生成后显示加工范围与原点";
         BatchBoardPanel.Visibility = _session.IsBatchMode ? Visibility.Visible : Visibility.Collapsed;
         BatchBoardList.ItemsSource = _session.BatchResult?.Programs;
@@ -160,10 +162,10 @@ public sealed partial class MainWindow
         if (_session.HasStalePlan) return "加工内容已修改，请重新生成刀路。";
         if (_session.IsBatchMode && _session.SelectedBatchProgram is { } selectedBatch)
             return $"当前预览母板 {selectedBatch.SheetContourId}，可播放、复制该板 NC；导出操作仍会输出全部母板。";
-        if (_session.Plan is null || _session.NcLines.Count == 0)
-            return _session.IsBatchMode ? "已生成多母板结果，请选择一块母板预览 NC。" : "尚未生成有效刀路，请点击“生成／更新刀路”。";
         if (_session.IsBatchMode)
             return _session.CanExport ? $"已生成 {_session.BatchResult!.Programs.Length} 个母板程序，将按母板分别导出。" : "当前批量结果有错误，请在加工结果中查看原因。";
+        if (_session.Plan is null || _session.NcLines.Count == 0)
+            return "尚未生成有效刀路，请点击“生成／更新刀路”。";
         return _session.CanExport ? "当前 NC 已生成，可以直接导出。" : "当前结果有错误，请在加工结果中查看原因。";
     }
 
