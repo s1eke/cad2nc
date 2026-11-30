@@ -15,12 +15,18 @@ internal static class NumberInputNormalizer
         var trimmed = text?.Trim();
         if (string.IsNullOrEmpty(trimmed)) return double.NaN;
         culture ??= CultureInfo.CurrentCulture;
-        if (double.TryParse(trimmed, NumberStyles.Float | NumberStyles.AllowThousands, culture, out var parsed) && double.IsFinite(parsed))
+        if (double.TryParse(trimmed, NumberStyles.Float, culture, out var parsed) && double.IsFinite(parsed))
             return parsed;
         if (!ReferenceEquals(culture, CultureInfo.InvariantCulture) &&
-            double.TryParse(trimmed, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out var invariant) &&
+            double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out var invariant) &&
             double.IsFinite(invariant))
             return invariant;
+        if (double.TryParse(trimmed, NumberStyles.Float | NumberStyles.AllowThousands, culture, out var grouped) && double.IsFinite(grouped))
+            return grouped;
+        if (!ReferenceEquals(culture, CultureInfo.InvariantCulture) &&
+            double.TryParse(trimmed, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out var invariantGrouped) &&
+            double.IsFinite(invariantGrouped))
+            return invariantGrouped;
         return double.NaN;
     }
 
