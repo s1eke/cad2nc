@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
+using NetTopologySuite.Geometries.Prepared;
 using NetTopologySuite.Geometries.Utilities;
 using NetTopologySuite.Index.Strtree;
 using NetTopologySuite.Operation.Buffer;
@@ -12,6 +13,7 @@ public static class ToolpathPlanner
 {
     public const int MaxSelectedContours = 2_000;
     private const double AxisResolution = RouteGeometryHelper.AxisResolution;
+    private static readonly GeometryFactory Factory = new();
 
     private sealed record Source(Contour Contour, Polygon Geometry, ContourSelection Selection, bool IsSheet)
     {
@@ -24,8 +26,9 @@ public static class ToolpathPlanner
     }
     private sealed record Profile(Source Source, Polygon Geometry);
     private sealed record StableSheet(string Id, Polygon Geometry);
-    private sealed record EntryCandidate(Point2 Point, Point2 QuantizedPoint, bool IsVertex, int SegmentIndex,
-        double Score, Point2? ReleasePoint, ImmutableArray<Point2> Route);
+    private sealed record ReferenceBoundary(int ProfileIndex, Geometry Boundary);
+    private readonly record struct EntryChoice(Point2 Point, Point2 QuantizedPoint, bool IsVertex,
+        int SegmentIndex, double QuantizedScore);
 
     public static ToolpathPlan Generate(PlanningRequest request, CancellationToken cancellationToken = default)
     {
@@ -92,14 +95,18 @@ public static class ToolpathPlanner
 
         try
         {
+            var sourceTree = new STRtree<Source>();
+            foreach (var source in sources) sourceTree.Insert(source.Geometry.EnvelopeInternal, source);
+            sourceTree.Build();
+
             var selectedIds = selected.Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
             foreach (var source in selected.Where(s => !s.Inside))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var host = ClosestHost(sources, source, covers: false);
-                if (host is not null && !selectedIds.Contains(host.Id) && !host.OuterCandidate)
-                    diagnostics.Add(new("nested_outside", $"轮廓 {source.Id} 位于未选中的 {host.Id} 内；请确认它是独立零件，而不是内孔。",
-                        DiagnosticSeverity.Warning, source.Id, RequiresConfirmation: true, RelatedField: "CutSide", RelatedContourIds: [source.Id, host.Id]));
+                var container = ClosestContainer(sourceTree, source);
+                if (container is not null && !container.Inside && !selectedIds.Contains(container.Id) && !container.OuterCandidate)
+                    diagnostics.Add(new("nested_outside", $"轮廓 {source.Id} 位于未选中的 {container.Id} 内；请确认它是独立零件，而不是内孔。",
+                        DiagnosticSeverity.Warning, source.Id, RequiresConfirmation: true, RelatedField: "CutSide", RelatedContourIds: [source.Id, container.Id]));
             }
 
             var config = request.Config;
@@ -127,7 +134,7 @@ public static class ToolpathPlanner
                     failures.Add(Failure("plan.tool_fit", $"{source.Id} 存在直径 {config.Tool.Diameter:g} mm 刀具无法进入的窄小特征", "Diameter", source.Id));
                     continue;
                 }
-                var ring = DirectedRing(centre[0], config.Machining.CutDirection == CutDirection.Counterclockwise);
+                var ring = CleanMicroSegments(DirectedRing(centre[0], config.Machining.CutDirection == CutDirection.Counterclockwise));
                 if (ring.Length < 4)
                 {
                     failures.Add(Failure("plan.tool_fit", $"{source.Id} 生成了退化刀路", "Diameter", source.Id));
@@ -140,10 +147,10 @@ public static class ToolpathPlanner
             }
             if (failures.Count != 0)
                 throw new ToolpathGenerationException($"部分选中轮廓无法加工，未生成部分 NC：{string.Join("；", failures.Select(d => d.Message))}。", failures);
-            failures = OutsideClearanceFailures(sources, profiles, config.Tool.Diameter, cancellationToken);
+            failures = OutsideClearanceFailures(sources, sourceTree, profiles, config.Tool.Diameter, cancellationToken);
             if (failures.Count != 0)
                 throw new ToolpathGenerationException($"外轮廓的加工侧或刀具间隙不满足要求，未生成部分 NC：{string.Join("；", failures.Select(d => d.Message))}。", failures);
-            failures = InsideRelationshipFailures(sources, profiles, config, cancellationToken);
+            failures = InsideRelationshipFailures(sourceTree, profiles, config, cancellationToken);
             if (failures.Count != 0)
                 throw new ToolpathGenerationException($"内孔未被安全包含，未生成部分 NC：{string.Join("；", failures.Select(d => d.Message))}。", failures);
             if (rawPaths.Count == 0) throw new ToolpathGenerationException("选中的轮廓均未产生可加工刀路。");
@@ -219,26 +226,39 @@ public static class ToolpathPlanner
             On(a.Y, bounds.MaxY) && On(b.Y, bounds.MaxY)).All(onBoundary => onBoundary);
     }
 
-    private static Source? ClosestHost(IEnumerable<Source> sources, Source child, bool covers) => sources
+    private static Source? ClosestHost(STRtree<Source> sourceTree, Source child, bool covers) => sourceTree
+        .Query(child.Geometry.EnvelopeInternal)
         .Where(s => s.Id != child.Id && !s.Inside && (covers ? s.Geometry.Covers(child.Geometry) : s.Geometry.Contains(child.Geometry)))
         .OrderBy(s => s.Contour.Area).ThenBy(s => s.Id, StringComparer.Ordinal).FirstOrDefault();
 
-    private static List<Diagnostic> OutsideClearanceFailures(Source[] sources, List<Profile> profiles,
-        double diameter, CancellationToken cancellationToken)
+    /// <summary>
+    /// Returns the immediate enclosing container of <paramref name="child"/>,
+    /// including selected Inside cutouts so islands inside cutouts are recognized
+    /// as free of the outer part's solid material.
+    /// </summary>
+    private static Source? ClosestContainer(STRtree<Source> sourceTree, Source child) => sourceTree
+        .Query(child.Geometry.EnvelopeInternal)
+        .Where(s => s.Id != child.Id && (!s.Inside || s.Selection.Included) && s.Geometry.Contains(child.Geometry))
+        .OrderBy(s => s.Contour.Area).ThenBy(s => s.Id, StringComparer.Ordinal).FirstOrDefault();
+
+    private static List<Diagnostic> OutsideClearanceFailures(Source[] sources, STRtree<Source> sourceTree,
+        List<Profile> profiles, double diameter, CancellationToken cancellationToken)
     {
         var outside = profiles.Where(p => !p.Source.Inside).ToArray();
+        var inside = profiles.Where(p => p.Source.Inside).ToArray();
         var failures = new List<Diagnostic>();
         var tolerance = Math.Max(1e-7, diameter * 1e-9);
         var selectedIds = outside.Select(p => p.Source.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var profile in outside)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var host = ClosestHost(sources, profile.Source, covers: false);
-            if (host is not null && selectedIds.Contains(host.Id) && !host.OuterCandidate)
-                failures.Add(Failure("plan.outside_clearance", $"{profile.Source.Id} 嵌套在非母板外轮廓 {host.Id} 中；如果它是孔，请设为内侧加工", "CutSide", profile.Source.Id, host.Id));
+            var container = ClosestContainer(sourceTree, profile.Source);
+            if (container is not null && !container.Inside && selectedIds.Contains(container.Id) && !container.OuterCandidate)
+                failures.Add(Failure("plan.outside_clearance", $"{profile.Source.Id} 嵌套在非母板外轮廓 {container.Id} 中；如果它是孔，请设为内侧加工", "CutSide", profile.Source.Id, container.Id));
         }
         var tree = new STRtree<int>();
         for (var i = 0; i < outside.Length; i++) tree.Insert(outside[i].Geometry.EnvelopeInternal, i);
+        tree.Build();
         for (var i = 0; i < outside.Length; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -252,10 +272,30 @@ public static class ToolpathPlanner
                     failures.Add(Failure("plan.outside_clearance", $"{first.Source.Id}/{second.Source.Id} 的成品边间隙仅 {clearance:F3} mm", "Diameter", first.Source.Id, second.Source.Id));
             }
         }
+        if (inside.Length != 0)
+        {
+            var insideTree = new STRtree<int>();
+            for (var i = 0; i < inside.Length; i++) insideTree.Insert(inside[i].Geometry.EnvelopeInternal, i);
+            insideTree.Build();
+            foreach (var profile in outside)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                foreach (var insideIndex in insideTree.Query(ExpandedEnvelope(profile.Geometry, diameter + tolerance)))
+                {
+                    var hole = inside[insideIndex];
+                    // A hole contained inside this outside part is validated by InsideRelationshipFailures.
+                    if (profile.Source.Geometry.Covers(hole.Source.Geometry)) continue;
+                    var clearance = profile.Geometry.Boundary.Distance(hole.Geometry.Boundary);
+                    if (clearance + tolerance < diameter)
+                        failures.Add(Failure("plan.outside_clearance", $"{profile.Source.Id}/{hole.Source.Id} 的成品边间隙仅 {clearance:F3} mm", "Diameter", profile.Source.Id, hole.Source.Id));
+                }
+            }
+        }
         // A deselected sibling is protected material, not expendable scrap.
         var unselected = sources.Where(s => !s.Inside && !selectedIds.Contains(s.Id)).ToArray();
         var unselectedTree = new STRtree<Source>();
         foreach (var source in unselected) unselectedTree.Insert(source.Geometry.EnvelopeInternal, source);
+        unselectedTree.Build();
         foreach (var profile in outside)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -270,14 +310,17 @@ public static class ToolpathPlanner
         return failures;
     }
 
-    private static List<Diagnostic> InsideRelationshipFailures(Source[] sources, List<Profile> profiles,
+    private static List<Diagnostic> InsideRelationshipFailures(STRtree<Source> sourceTree, List<Profile> profiles,
         ConversionConfig config, CancellationToken cancellationToken)
     {
         var inside = profiles.Where(p => p.Source.Inside).ToArray();
+        var outsideFinishedById = profiles.Where(p => !p.Source.Inside)
+            .ToDictionary(p => p.Source.Id, p => p.Geometry, StringComparer.Ordinal);
         var failures = new List<Diagnostic>();
         var tolerance = Math.Max(1e-7, config.Tool.Diameter * 1e-9);
         var tree = new STRtree<int>();
         for (var i = 0; i < inside.Length; i++) tree.Insert(inside[i].Geometry.EnvelopeInternal, i);
+        tree.Build();
         for (var i = 0; i < inside.Length; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -289,14 +332,28 @@ public static class ToolpathPlanner
                 if (first.Geometry.Intersects(second.Geometry) || first.Geometry.Distance(second.Geometry) <= tolerance)
                     failures.Add(Failure("plan.inside_relationship", $"孔 {first.Source.Id}/{second.Source.Id} 的成品边相接或重叠", "CutSide", first.Source.Id, second.Source.Id));
             }
-            var host = ClosestHost(sources, first.Source, covers: true);
+            var host = ClosestHost(sourceTree, first.Source, covers: true);
             if (host is null)
             {
                 failures.Add(Failure("plan.inside_relationship", $"孔 {first.Source.Id} 没有包含它的外轮廓", "CutSide", first.Source.Id));
                 continue;
             }
-            var hostFinished = Polygons(Offset(host.Geometry, -config.Machining.EdgeAllowance));
-            if (hostFinished.Count != 1 || !hostFinished[0].Contains(first.Geometry))
+            Polygon? hostBoundary;
+            if (!host.Selection.Included && host.OuterCandidate)
+            {
+                // An unselected stock sheet is not trimmed by -EdgeAllowance.
+                hostBoundary = host.Geometry;
+            }
+            else if (outsideFinishedById.TryGetValue(host.Id, out var precomputed))
+            {
+                hostBoundary = precomputed;
+            }
+            else
+            {
+                var hostFinished = Polygons(Offset(host.Geometry, -config.Machining.EdgeAllowance));
+                hostBoundary = hostFinished.Count == 1 ? hostFinished[0] : null;
+            }
+            if (hostBoundary is null || !hostBoundary.Contains(first.Geometry))
                 failures.Add(Failure("plan.inside_relationship", $"孔 {first.Source.Id} 穿透了外轮廓 {host.Id} 的成品边", "EdgeAllowance", first.Source.Id, host.Id));
         }
         return failures;
@@ -357,17 +414,28 @@ public static class ToolpathPlanner
         IReadOnlyList<Profile> profiles, StableSheet? sheet, Point2 origin, ConversionConfig config,
         ImmutableArray<Diagnostic>.Builder diagnostics, CancellationToken cancellationToken)
     {
+        var hasOtherReferences = profiles.Count > 1;
+        var referenceTree = new STRtree<ReferenceBoundary>();
+        var allReferenceBounds = new Envelope();
+        if (hasOtherReferences)
+        {
+            for (var i = 0; i < profiles.Count; i++)
+            {
+                var boundary = profiles[i].Geometry.Boundary;
+                referenceTree.Insert(boundary.EnvelopeInternal, new(i, boundary));
+                allReferenceBounds.ExpandToInclude(boundary.EnvelopeInternal);
+            }
+            referenceTree.Build();
+        }
+        var sheetBoundary = sheet?.Geometry.Boundary;
+        var preparedSheet = sheet is null ? null : PreparedGeometryFactory.Prepare(sheet.Geometry);
+
         var chosen = new List<Toolpath>(paths.Count);
         for (var pathIndex = 0; pathIndex < paths.Count; pathIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var path = paths[pathIndex];
-            var references = profiles
-                .Where((_, index) => index != pathIndex)
-                .Select(profile => profile.Geometry.Boundary)
-                .ToArray();
-            var canScore = references.Length != 0 || sheet is not null;
-            if (!canScore)
+            if (!hasOtherReferences && sheet is null)
             {
                 AddEntryFallbackDiagnostic(diagnostics, path.ContourId,
                     "没有可评分的安全参考几何，保留原左下角起点。");
@@ -375,30 +443,19 @@ public static class ToolpathPlanner
                 continue;
             }
 
-            var candidates = BuildEntryCandidates(path, origin, config, references, sheet,
-                cancellationToken).ToArray();
-            var best = candidates
-                .Where(candidate => double.IsFinite(candidate.Score))
-                // Quantize the score before ordering.  This keeps a sub-micron
-                // floating-point difference from changing a deterministic
-                // vertex/coordinate tie-break, including for negative
-                // signed distances outside the stock.
-                .OrderByDescending(candidate => RouteGeometryHelper.Quantize(candidate.Score))
-                .ThenByDescending(candidate => candidate.IsVertex)
-                .ThenBy(candidate => candidate.QuantizedPoint.X)
-                .ThenBy(candidate => candidate.QuantizedPoint.Y)
-                .ThenBy(candidate => candidate.Point.X)
-                .ThenBy(candidate => candidate.Point.Y)
-                .ThenBy(candidate => candidate.SegmentIndex)
-                .FirstOrDefault();
-            if (best is null || best.Route.IsDefaultOrEmpty)
+            var best = FindBestEntryCandidate(path, pathIndex, origin, config, hasOtherReferences,
+                referenceTree, allReferenceBounds, sheetBoundary, preparedSheet, cancellationToken);
+            if (best is not { } winner)
             {
                 AddEntryFallbackDiagnostic(diagnostics, path.ContourId,
                     "候选下刀点在 0.001 mm 量化后全部退化，保留原左下角起点。");
                 chosen.Add(path);
                 continue;
             }
-            chosen.Add(path with { Points = best.Route });
+            var route = winner.IsVertex
+                ? RotateAtVertex(path.Points, winner.SegmentIndex)
+                : RotateAtSegmentMidpoint(path.Points, winner.SegmentIndex, winner.Point);
+            chosen.Add(path with { Points = route });
         }
         return chosen;
     }
@@ -411,97 +468,212 @@ public static class ToolpathPlanner
             RelatedField: "PrioritizePartStability", RelatedContourIds: [contourId]));
     }
 
-    private static IEnumerable<EntryCandidate> BuildEntryCandidates(Toolpath path, Point2 origin,
-        ConversionConfig config, IReadOnlyList<Geometry> references, StableSheet? sheet,
+    private static EntryChoice? FindBestEntryCandidate(Toolpath path, int pathIndex, Point2 origin,
+        ConversionConfig config, bool hasOtherReferences, STRtree<ReferenceBoundary> referenceTree,
+        Envelope allReferenceBounds, Geometry? sheetBoundary, IPreparedGeometry? preparedSheet,
         CancellationToken cancellationToken)
     {
         var points = path.Points;
-        if (points.Length < 4 || points[0] != points[^1]) yield break;
+        if (points.Length < 4 || points[0] != points[^1]) return null;
         var openCount = points.Length - 1;
+        // Validate the quantized closed polygon once for all vertex rotations:
+        // rotating the starting vertex does not alter quantized vertices, segment
+        // lengths, or polygon topology.
+        var relativeBase = new Point2[points.Length];
+        for (var i = 0; i < points.Length; i++)
+            relativeBase[i] = new Point2(points[i].X - origin.X, points[i].Y - origin.Y);
+        if (!RouteGeometryHelper.TryQuantizeClosedRoute(relativeBase, out var baseQuantized))
+            return null;
+
+        var isRamp = config.Machining.EntryMode == EntryMode.Ramp;
+        var rampLength = config.Machining.RampLength;
+        EntryChoice? best = null;
+
+        void Consider(EntryChoice candidate)
+        {
+            if (best is null || IsBetterEntry(candidate, best.Value))
+                best = candidate;
+        }
+
         for (var vertexIndex = 0; vertexIndex < openCount; vertexIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var route = RotateAtVertex(points, vertexIndex);
-            // The NC writer rounds every axis to 0.001 mm.  Do the same
-            // closed-route validation while scoring candidates so a route that
-            // is entirely (or partially) collapsed never masquerades as a
-            // valid stable entry.  If every candidate fails this check the
-            // caller keeps the legacy lower-left entry and reports fallback.
-            if (!RouteGeometryHelper.TryQuantizeClosedRoute(route
-                    .Select(point => new Point2(point.X - origin.X, point.Y - origin.Y)).ToArray(), out _))
-                continue;
+            Point2? release = null;
+            if (isRamp)
+            {
+                if (!RouteGeometryHelper.TryAdvanceAlongQuantizedRoute(baseQuantized, vertexIndex,
+                        rampLength, out var pos, out var hasMovement) || !hasMovement)
+                    continue;
+                release = ToCadCoordinates(pos.Point, origin);
+            }
             var candidate = points[vertexIndex];
-            // Stable-entry scoring is performed in absolute CAD coordinates.
-            // Output-route validation and ramp stepping remain origin-relative
-            // because those operations must match the emitted NC coordinates.
-            var quantized = RouteGeometryHelper.Quantize(candidate);
-            var release = ReleasePoint(route, origin, config);
-            if (config.Machining.EntryMode == EntryMode.Ramp && release is null) continue;
-            var score = EntryScore(candidate, release, path.ContourId, config, references, sheet);
-            yield return new(candidate, quantized, true, vertexIndex, score, release, route);
+            var score = EntryScore(candidate, release, pathIndex, config, hasOtherReferences,
+                referenceTree, allReferenceBounds, sheetBoundary, preparedSheet);
+            if (!double.IsFinite(score)) continue;
+            // Quantize the score before ordering.  This keeps a sub-micron
+            // floating-point difference from changing a deterministic
+            // vertex/coordinate tie-break, including for negative
+            // signed distances outside the stock.
+            Consider(new(candidate, RouteGeometryHelper.Quantize(candidate), true, vertexIndex,
+                RouteGeometryHelper.Quantize(score)));
         }
 
+        var relativeMidBuffer = new Point2[openCount + 2];
         for (var segmentIndex = 0; segmentIndex < openCount; segmentIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var a = points[segmentIndex];
             var b = points[segmentIndex + 1];
             var midpoint = new Point2((a.X + b.X) / 2, (a.Y + b.Y) / 2);
-            var qa = RouteGeometryHelper.Quantize(new Point2(a.X - origin.X, a.Y - origin.Y));
-            var qb = RouteGeometryHelper.Quantize(new Point2(b.X - origin.X, b.Y - origin.Y));
-            var qm = RouteGeometryHelper.Quantize(new Point2(midpoint.X - origin.X, midpoint.Y - origin.Y));
+            var qa = baseQuantized.Points[segmentIndex];
+            var qb = baseQuantized.Points[segmentIndex + 1];
+            var relMid = new Point2(midpoint.X - origin.X, midpoint.Y - origin.Y);
+            var qm = RouteGeometryHelper.Quantize(relMid);
             // A midpoint which lands on an endpoint after NC quantization would
             // create a zero-length move.  Reject it before inserting it into the
             // route; valid midpoints are kept at their exact CAD-space position.
             if (qa == qb || qm == qa || qm == qb) continue;
-            var route = RotateAtSegmentMidpoint(points, segmentIndex, midpoint);
-            if (!RouteGeometryHelper.TryQuantizeClosedRoute(route
-                    .Select(point => new Point2(point.X - origin.X, point.Y - origin.Y)).ToArray(), out _))
-                continue;
-            var quantized = RouteGeometryHelper.Quantize(midpoint);
-            var release = ReleasePoint(route, origin, config);
-            if (config.Machining.EntryMode == EntryMode.Ramp && release is null) continue;
-            var score = EntryScore(midpoint, release, path.ContourId, config, references, sheet);
-            yield return new(midpoint, quantized, false, segmentIndex, score, release, route);
+
+            var collinear = qa.X == qb.X && qm.X == qa.X ||
+                qa.Y == qb.Y && qm.Y == qa.Y ||
+                Math.Abs((qm.X - qa.X) * (qb.Y - qa.Y) - (qm.Y - qa.Y) * (qb.X - qa.X)) <= 1e-12;
+            RouteGeometryHelper.QuantizedRoute midQuantized = default;
+            if (!collinear)
+            {
+                relativeMidBuffer[0] = relMid;
+                for (var offset = 1; offset <= openCount; offset++)
+                    relativeMidBuffer[offset] = relativeBase[(segmentIndex + offset) % openCount];
+                relativeMidBuffer[openCount + 1] = relMid;
+                if (!RouteGeometryHelper.TryQuantizeClosedRoute(relativeMidBuffer, out midQuantized))
+                    continue;
+            }
+            else if (isRamp)
+            {
+                midQuantized = BuildCollinearMidpointQuantizedRoute(baseQuantized, segmentIndex, qm);
+            }
+
+            Point2? release = null;
+            if (isRamp)
+            {
+                if (!RouteGeometryHelper.TryAdvanceAlongQuantizedRoute(midQuantized, 0,
+                        rampLength, out var pos, out var hasMovement) || !hasMovement)
+                    continue;
+                release = ToCadCoordinates(pos.Point, origin);
+            }
+            var score = EntryScore(midpoint, release, pathIndex, config, hasOtherReferences,
+                referenceTree, allReferenceBounds, sheetBoundary, preparedSheet);
+            if (!double.IsFinite(score)) continue;
+            Consider(new(midpoint, RouteGeometryHelper.Quantize(midpoint), false, segmentIndex,
+                RouteGeometryHelper.Quantize(score)));
         }
+
+        return best;
     }
 
-    private static Point2? ReleasePoint(ImmutableArray<Point2> route, Point2 origin,
-        ConversionConfig config)
+    private static RouteGeometryHelper.QuantizedRoute BuildCollinearMidpointQuantizedRoute(
+        RouteGeometryHelper.QuantizedRoute baseQuantized, int segmentIndex, Point2 quantizedMidpoint)
     {
-        if (config.Machining.EntryMode != EntryMode.Ramp) return null;
-        var normalized = route
-            .Select(point => new Point2(point.X - origin.X, point.Y - origin.Y))
-            .ToArray();
-        return RouteGeometryHelper.TryAdvanceAlongClosedRoute(normalized, config.Machining.RampLength,
-            out var position, out var hasMovement) && hasMovement
-            ? ToCadCoordinates(position.Point, origin)
-            : null;
+        var openCount = baseQuantized.SegmentLengths.Length;
+        var points = ImmutableArray.CreateBuilder<Point2>(openCount + 2);
+        var lengths = ImmutableArray.CreateBuilder<double>(openCount + 1);
+        points.Add(quantizedMidpoint);
+        for (var offset = 1; offset <= openCount; offset++)
+            points.Add(baseQuantized.Points[(segmentIndex + offset) % openCount]);
+        points.Add(quantizedMidpoint);
+
+        var firstLen = RouteGeometryHelper.Distance(quantizedMidpoint, points[1]);
+        var lastLen = RouteGeometryHelper.Distance(points[openCount], quantizedMidpoint);
+        lengths.Add(firstLen);
+        var perimeter = firstLen;
+        for (var offset = 1; offset < openCount; offset++)
+        {
+            var len = baseQuantized.SegmentLengths[(segmentIndex + offset) % openCount];
+            lengths.Add(len);
+            perimeter += len;
+        }
+        lengths.Add(lastLen);
+        perimeter += lastLen;
+        return new(points.MoveToImmutable(), lengths.MoveToImmutable(), perimeter);
     }
 
-    private static double EntryScore(Point2 start, Point2? release, string contourId,
-        ConversionConfig config, IReadOnlyList<Geometry> references, StableSheet? sheet)
+    private static bool IsBetterEntry(EntryChoice candidate, EntryChoice current)
     {
-        var startScore = PointSafetyScore(start, contourId, references, sheet);
+        var cmp = candidate.QuantizedScore.CompareTo(current.QuantizedScore);
+        if (cmp != 0) return cmp > 0;
+        if (candidate.IsVertex != current.IsVertex) return candidate.IsVertex;
+        cmp = candidate.QuantizedPoint.X.CompareTo(current.QuantizedPoint.X);
+        if (cmp != 0) return cmp < 0;
+        cmp = candidate.QuantizedPoint.Y.CompareTo(current.QuantizedPoint.Y);
+        if (cmp != 0) return cmp < 0;
+        cmp = candidate.Point.X.CompareTo(current.Point.X);
+        if (cmp != 0) return cmp < 0;
+        cmp = candidate.Point.Y.CompareTo(current.Point.Y);
+        if (cmp != 0) return cmp < 0;
+        return candidate.SegmentIndex < current.SegmentIndex;
+    }
+
+    private static double EntryScore(Point2 start, Point2? release, int pathIndex,
+        ConversionConfig config, bool hasOtherReferences, STRtree<ReferenceBoundary> referenceTree,
+        Envelope allReferenceBounds, Geometry? sheetBoundary, IPreparedGeometry? preparedSheet)
+    {
+        var startScore = PointSafetyScore(start, pathIndex, hasOtherReferences, referenceTree,
+            allReferenceBounds, sheetBoundary, preparedSheet);
         if (!double.IsFinite(startScore)) return double.NaN;
         if (config.Machining.EntryMode != EntryMode.Ramp) return startScore;
         if (release is not { } releasePoint) return double.NaN;
-        var releaseScore = PointSafetyScore(releasePoint, contourId, references, sheet);
+        var releaseScore = PointSafetyScore(releasePoint, pathIndex, hasOtherReferences, referenceTree,
+            allReferenceBounds, sheetBoundary, preparedSheet);
         return double.IsFinite(releaseScore) ? Math.Min(startScore, releaseScore) : double.NaN;
     }
 
-    private static double PointSafetyScore(Point2 point, string contourId,
-        IReadOnlyList<Geometry> references, StableSheet? sheet)
+    private static double PointSafetyScore(Point2 point, int pathIndex, bool hasOtherReferences,
+        STRtree<ReferenceBoundary> referenceTree, Envelope allReferenceBounds,
+        Geometry? sheetBoundary, IPreparedGeometry? preparedSheet)
     {
-        var coordinate = new Coordinate(point.X, point.Y);
-        var pointGeometry = new GeometryFactory().CreatePoint(coordinate);
+        var pointGeometry = Factory.CreatePoint(new Coordinate(point.X, point.Y));
         var score = double.PositiveInfinity;
-        foreach (var reference in references)
-            score = Math.Min(score, reference.Distance(pointGeometry));
-        if (sheet is not null)
+        if (sheetBoundary is not null && preparedSheet is not null)
         {
-            var distance = sheet.Geometry.Boundary.Distance(pointGeometry);
-            score = Math.Min(score, sheet.Geometry.Covers(pointGeometry) ? distance : -distance);
+            var distance = sheetBoundary.Distance(pointGeometry);
+            if (!preparedSheet.Covers(pointGeometry))
+                return -distance;
+            score = distance;
+        }
+        if (!hasOtherReferences) return score;
+
+        if (double.IsFinite(score))
+        {
+            foreach (var reference in referenceTree.Query(ExpandedEnvelope(pointGeometry, score)))
+            {
+                if (reference.ProfileIndex == pathIndex) continue;
+                score = Math.Min(score, reference.Boundary.Distance(pointGeometry));
+            }
+            return score;
+        }
+
+        var combined = new Envelope(allReferenceBounds);
+        combined.ExpandToInclude(point.X, point.Y);
+        var limit = Math.Sqrt(combined.Width * combined.Width + combined.Height * combined.Height) + 1;
+        var radius = Math.Max(1.0, limit * 0.05);
+        var searchedRadius = 0d;
+        while (double.IsPositiveInfinity(score))
+        {
+            searchedRadius = radius;
+            foreach (var reference in referenceTree.Query(ExpandedEnvelope(pointGeometry, radius)))
+            {
+                if (reference.ProfileIndex == pathIndex) continue;
+                score = Math.Min(score, reference.Boundary.Distance(pointGeometry));
+            }
+            if (radius >= limit) break;
+            radius = Math.Min(limit, radius * 2);
+        }
+        if (double.IsFinite(score) && score > searchedRadius)
+        {
+            foreach (var reference in referenceTree.Query(ExpandedEnvelope(pointGeometry, score)))
+            {
+                if (reference.ProfileIndex == pathIndex) continue;
+                score = Math.Min(score, reference.Boundary.Distance(pointGeometry));
+            }
         }
         return score;
     }
@@ -569,13 +741,25 @@ public static class ToolpathPlanner
         return geometry.IsValid ? geometry : GeometryFixer.Fix(geometry);
     }
 
-    private static List<Polygon> Polygons(Geometry geometry) => geometry switch
+    private static List<Polygon> Polygons(Geometry geometry)
     {
-        Polygon polygon => polygon.IsEmpty ? [] : [polygon],
-        MultiPolygon multi => Enumerable.Range(0, multi.NumGeometries)
-            .Select(i => (Polygon)multi.GetGeometryN(i)).Where(p => !p.IsEmpty).ToList(),
-        _ => [],
-    };
+        var result = new List<Polygon>();
+        CollectPolygons(geometry, result);
+        return result;
+    }
+
+    private static void CollectPolygons(Geometry geometry, List<Polygon> result)
+    {
+        if (geometry is Polygon polygon)
+        {
+            if (!polygon.IsEmpty) result.Add(polygon);
+        }
+        else if (geometry is GeometryCollection collection)
+        {
+            for (var i = 0; i < collection.NumGeometries; i++)
+                CollectPolygons(collection.GetGeometryN(i), result);
+        }
+    }
 
     private static bool LosesNarrowFeature(Polygon finished, Polygon centre, double radius, bool inside)
     {
@@ -616,6 +800,45 @@ public static class ToolpathPlanner
         for (var i = 0; i < open.Length; i++) result[i] = open[(start + i) % open.Length].Copy();
         result[^1] = result[0].Copy();
         return result;
+    }
+
+    private static Coordinate[] CleanMicroSegments(Coordinate[] closedRing)
+    {
+        if (closedRing.Length < 4) return closedRing;
+        // Any segment with max(|dx|, |dy|) <= AxisResolution can collapse to a
+        // zero-length move on the 0.001 mm NC grid depending on origin translation.
+        const double threshold = AxisResolution + 1e-6;
+        static bool IsMicro(Coordinate a, Coordinate b) =>
+            Math.Max(Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y)) <= threshold;
+
+        var openCount = closedRing.Length - 1;
+        var kept = new List<Coordinate>(openCount + 1) { closedRing[0] };
+        var dropped = false;
+        for (var i = 1; i < openCount; i++)
+        {
+            if (IsMicro(kept[^1], closedRing[i]))
+            {
+                dropped = true;
+                continue;
+            }
+            kept.Add(closedRing[i]);
+        }
+        while (kept.Count > 3 && IsMicro(kept[^1], kept[0]))
+        {
+            kept.RemoveAt(kept.Count - 1);
+            dropped = true;
+        }
+        if (!dropped || kept.Count < 3) return closedRing;
+        kept.Add(kept[0].Copy());
+        try
+        {
+            var candidate = Factory.CreatePolygon(Factory.CreateLinearRing(kept.ToArray()));
+            if (candidate.IsEmpty || candidate.Area <= 0 || !candidate.IsValid)
+                return closedRing;
+        }
+        catch (ArgumentException) { return closedRing; }
+        catch (TopologyException) { return closedRing; }
+        return kept.ToArray();
     }
 
     private static Envelope ExpandedEnvelope(Geometry geometry, double distance)

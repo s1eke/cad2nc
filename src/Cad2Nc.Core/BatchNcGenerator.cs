@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using NetTopologySuite.Geometries.Prepared;
 
 namespace Cad2Nc.Core;
 
@@ -43,40 +44,59 @@ public static class BatchNcGenerator
         cancellationToken.ThrowIfCancellationRequested();
 
         var diagnostics = ImmutableArray.CreateBuilder<Diagnostic>();
-        diagnostics.AddRange(document.Diagnostics);
+        var seenDiagnostics = new HashSet<(string Code, string Message, DiagnosticSeverity Severity,
+            string? ContourId, bool RequiresConfirmation, int Count, string? RelatedField,
+            string ContourIdsKey, string? Remedy)>();
+        void AddUniqueDiagnostic(Diagnostic diagnostic)
+        {
+            var key = (diagnostic.Code, diagnostic.Message, diagnostic.Severity,
+                diagnostic.ContourId, diagnostic.RequiresConfirmation, diagnostic.Count,
+                diagnostic.RelatedField, string.Join("\0", diagnostic.ContourIds), diagnostic.Remedy);
+            if (seenDiagnostics.Add(key)) diagnostics.Add(diagnostic);
+        }
+        foreach (var diagnostic in document.Diagnostics) AddUniqueDiagnostic(diagnostic);
+
         var sheets = ToolpathPlanner.FindSheetCandidates(document);
         if (sheets.Count == 0)
         {
-            diagnostics.Add(new("batch.no_sheets", "未找到可用于分板的轴向矩形母板。", DiagnosticSeverity.Error,
+            AddUniqueDiagnostic(new("batch.no_sheets", "未找到可用于分板的轴向矩形母板。", DiagnosticSeverity.Error,
                 RelatedField: "SheetContourId"));
             return new([], diagnostics.ToImmutable());
         }
 
+        var defaultSelection = document.DefaultSelection;
+        var sheetIds = sheets.Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
         var groups = sheets.ToDictionary(sheet => sheet.Id,
             _ => new List<Contour>(), StringComparer.Ordinal);
         var sheetGeometry = sheets.ToDictionary(sheet => sheet.Id, sheet => sheet.Geometry,
             StringComparer.Ordinal);
+        var preparedSheets = sheets.ToDictionary(sheet => sheet.Id,
+            sheet => PreparedGeometryFactory.Prepare(sheetGeometry[sheet.Id]), StringComparer.Ordinal);
 
         // Assign every non-stock contour to exactly one board. An overlap is unsafe to
         // guess, while an orphan contour is reported so the caller can fix the drawing.
-        foreach (var contour in document.Contours.Where(c => !sheets.Any(s => s.Id == c.Id)))
+        foreach (var contour in document.Contours.Where(c => !sheetIds.Contains(c.Id)))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var matches = sheets.Where(sheet => sheetGeometry[sheet.Id].Covers(contour.Geometry)).ToArray();
+            var contourGeometry = contour.Geometry;
+            var contourEnvelope = contourGeometry.EnvelopeInternal;
+            var matches = sheets.Where(sheet =>
+                sheetGeometry[sheet.Id].EnvelopeInternal.Covers(contourEnvelope) &&
+                preparedSheets[sheet.Id].Covers(contourGeometry)).ToArray();
             if (matches.Length == 1)
             {
                 groups[matches[0].Id].Add(contour);
             }
             else if (matches.Length == 0)
             {
-                var requested = selection?.GetValueOrDefault(contour.Id) ?? document.DefaultSelection[contour.Id];
+                var requested = selection?.GetValueOrDefault(contour.Id) ?? defaultSelection[contour.Id];
                 if (requested.Included)
-                    diagnostics.Add(new("batch.unassigned_contour", $"轮廓 {contour.Id} 不在任何母板内，无法确定输出文件。",
+                    AddUniqueDiagnostic(new("batch.unassigned_contour", $"轮廓 {contour.Id} 不在任何母板内，无法确定输出文件。",
                         DiagnosticSeverity.Error, contour.Id, RelatedField: "SheetContourId"));
             }
             else
             {
-                diagnostics.Add(new("batch.ambiguous_contour", $"轮廓 {contour.Id} 同时位于多个母板内，无法自动分组。",
+                AddUniqueDiagnostic(new("batch.ambiguous_contour", $"轮廓 {contour.Id} 同时位于多个母板内，无法自动分组。",
                     DiagnosticSeverity.Error, contour.Id, RelatedField: "SheetContourId",
                     RelatedContourIds: matches.Select(s => s.Id).ToImmutableArray()));
             }
@@ -91,7 +111,7 @@ public static class BatchNcGenerator
             // Touching stock edges are valid in a CAD layout; only a positive-area
             // intersection makes board assignment ambiguous.
             if (sheetGeometry[sheets[i].Id].Intersection(sheetGeometry[sheets[j].Id]).Area > 1e-9)
-                diagnostics.Add(new("batch.overlapping_sheets",
+                AddUniqueDiagnostic(new("batch.overlapping_sheets",
                     $"母板 {sheets[i].Id}/{sheets[j].Id} 相交，无法安全分组。", DiagnosticSeverity.Error,
                     RelatedField: "SheetContourId", RelatedContourIds: [sheets[i].Id, sheets[j].Id]));
         }
@@ -103,7 +123,7 @@ public static class BatchNcGenerator
         var stem = SanitizeStem(fileStem ?? Path.GetFileNameWithoutExtension(document.SourcePath));
         if (string.IsNullOrEmpty(stem)) stem = "cad2nc";
 
-        foreach (var sheet in sheets.OrderBy(s => s.Id, StringComparer.Ordinal))
+        foreach (var sheet in sheets.OrderBy(s => s.Id, NaturalIdComparer.Instance))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var contours = groups[sheet.Id];
@@ -119,7 +139,7 @@ public static class BatchNcGenerator
             selected[sheet.Id] = new(false, CutSide.Outside);
             foreach (var contour in contours)
                 selected[contour.Id] = selection?.GetValueOrDefault(contour.Id)
-                    ?? document.DefaultSelection[contour.Id];
+                    ?? defaultSelection[contour.Id];
 
             var setup = new WorkpieceSetup { SheetContourId = sheet.Id };
             var request = new PlanningRequest(scopedDocument, config, selected.ToImmutable(), revision, setup);
@@ -128,15 +148,15 @@ public static class BatchNcGenerator
                 var plan = ToolpathPlanner.Generate(request, cancellationToken);
                 if (plan.Toolpaths.IsEmpty)
                 {
-                    diagnostics.Add(new("batch.empty_board", $"母板 {sheet.Id} 没有选中的可加工轮廓。",
+                    AddUniqueDiagnostic(new("batch.empty_board", $"母板 {sheet.Id} 没有选中的可加工轮廓。",
                         DiagnosticSeverity.Warning, sheet.Id, RelatedField: "Contours"));
                     continue;
                 }
                 // Preserve plan-level safety guidance in the batch result as
-                // well as on each generated program.  Warnings (notably the
-                // workholding notice) must remain visible in CLI summaries
-                // without turning a valid board into a failed batch.
-                diagnostics.AddRange(plan.Diagnostics.Where(d => d.Severity != DiagnosticSeverity.Error));
+                // well as on each generated program, deduplicated so document-level
+                // diagnostics and shared warnings are not repeated once per board.
+                foreach (var diagnostic in plan.Diagnostics.Where(d => d.Severity != DiagnosticSeverity.Error))
+                    AddUniqueDiagnostic(diagnostic);
                 var code = NcGenerator.Generate(plan, config);
                 var playback = NcPlaybackParser.ParseGenerated(code, config);
                 var index = programs.Count + 1;
@@ -144,8 +164,8 @@ public static class BatchNcGenerator
             }
             catch (ToolpathGenerationException error)
             {
-                diagnostics.AddRange(error.Diagnostics);
-                diagnostics.Add(new("batch.board_failed", $"母板 {sheet.Id} 生成失败：{error.Message}",
+                foreach (var diagnostic in error.Diagnostics) AddUniqueDiagnostic(diagnostic);
+                AddUniqueDiagnostic(new("batch.board_failed", $"母板 {sheet.Id} 生成失败：{error.Message}",
                     DiagnosticSeverity.Error, sheet.Id, RelatedField: "SheetContourId"));
             }
             catch (OperationCanceledException)
@@ -154,7 +174,7 @@ public static class BatchNcGenerator
             }
             catch (Exception error)
             {
-                diagnostics.Add(new("batch.board_failed", $"母板 {sheet.Id} 生成失败：{error.Message}",
+                AddUniqueDiagnostic(new("batch.board_failed", $"母板 {sheet.Id} 生成失败：{error.Message}",
                     DiagnosticSeverity.Error, sheet.Id, RelatedField: "SheetContourId"));
             }
         }
@@ -174,8 +194,7 @@ public static class BatchNcGenerator
         foreach (var program in result.Programs)
         {
             var path = Path.Combine(directory, program.SuggestedFileName);
-            NcGenerator.Write(path, program.Plan);
-            paths.Add(Path.GetFullPath(path));
+            paths.Add(NcGenerator.WriteValidated(path, program.Plan, program.Code));
         }
         return paths.ToImmutable();
     }
@@ -184,5 +203,43 @@ public static class BatchNcGenerator
     {
         var invalid = Path.GetInvalidFileNameChars();
         return new string(value.Where(c => !invalid.Contains(c)).ToArray()).Trim();
+    }
+
+    private sealed class NaturalIdComparer : IComparer<string>
+    {
+        public static readonly NaturalIdComparer Instance = new();
+
+        public int Compare(string? x, string? y)
+        {
+            if (ReferenceEquals(x, y)) return 0;
+            if (x is null) return -1;
+            if (y is null) return 1;
+            var ix = 0; var iy = 0;
+            while (ix < x.Length && iy < y.Length)
+            {
+                if (char.IsAsciiDigit(x[ix]) && char.IsAsciiDigit(y[iy]))
+                {
+                    var sx = ix; while (ix < x.Length && char.IsAsciiDigit(x[ix])) ix++;
+                    var sy = iy; while (iy < y.Length && char.IsAsciiDigit(y[iy])) iy++;
+                    var nx = x.AsSpan(sx, ix - sx).TrimStart('0');
+                    var ny = y.AsSpan(sy, iy - sy).TrimStart('0');
+                    var cmp = nx.Length.CompareTo(ny.Length);
+                    if (cmp != 0) return cmp;
+                    cmp = nx.CompareTo(ny, StringComparison.Ordinal);
+                    if (cmp != 0) return cmp;
+                    cmp = (ix - sx).CompareTo(iy - sy);
+                    if (cmp != 0) return cmp;
+                }
+                else
+                {
+                    var cmp = x[ix].CompareTo(y[iy]);
+                    if (cmp != 0) return cmp;
+                    ix++; iy++;
+                }
+            }
+            return x.Length != y.Length
+                ? x.Length.CompareTo(y.Length)
+                : StringComparer.Ordinal.Compare(x, y);
+        }
     }
 }

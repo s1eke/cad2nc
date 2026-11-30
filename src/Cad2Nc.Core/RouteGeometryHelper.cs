@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Globalization;
 using NetTopologySuite.Geometries;
 
 namespace Cad2Nc.Core;
@@ -12,14 +11,12 @@ namespace Cad2Nc.Core;
 internal static class RouteGeometryHelper
 {
     internal const double AxisResolution = 0.001;
-    private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
+    private static readonly GeometryFactory Factory = new();
 
     internal readonly record struct QuantizedRoute(
         ImmutableArray<Point2> Points,
-        ImmutableArray<double> SegmentLengths)
-    {
-        internal double Perimeter => SegmentLengths.IsDefaultOrEmpty ? 0 : SegmentLengths.Sum();
-    }
+        ImmutableArray<double> SegmentLengths,
+        double Perimeter);
 
     internal readonly record struct RoutePosition(Point2 Point, int NextSegmentIndex);
 
@@ -28,7 +25,7 @@ internal static class RouteGeometryHelper
     {
         if (!double.IsFinite(value)) return value;
         if (Math.Abs(value) < AxisResolution / 2) return 0;
-        return double.Parse(value.ToString("F3", Invariant), Invariant);
+        return Math.Round(value, 3, MidpointRounding.AwayFromZero);
     }
 
     internal static Point2 Quantize(Point2 point) => new(Quantize(point.X), Quantize(point.Y));
@@ -44,25 +41,36 @@ internal static class RouteGeometryHelper
     {
         quantized = default;
         if (route is null || route.Count < 4 || route[0] != route[^1]) return false;
-        var points = route.Select(Quantize).ToImmutableArray();
-        if (points.Any(p => !double.IsFinite(p.X) || !double.IsFinite(p.Y)) || points[0] != points[^1]) return false;
+        var pointBuilder = ImmutableArray.CreateBuilder<Point2>(route.Count);
+        for (var i = 0; i < route.Count; i++)
+        {
+            var q = Quantize(route[i]);
+            if (!double.IsFinite(q.X) || !double.IsFinite(q.Y)) return false;
+            pointBuilder.Add(q);
+        }
+        var points = pointBuilder.MoveToImmutable();
+        if (points[0] != points[^1]) return false;
         var lengths = ImmutableArray.CreateBuilder<double>(points.Length - 1);
+        var perimeter = 0d;
         for (var index = 0; index < points.Length - 1; index++)
         {
             var length = Distance(points[index], points[index + 1]);
             if (!double.IsFinite(length) || length <= 0) return false;
             lengths.Add(length);
+            perimeter += length;
         }
-        var result = new QuantizedRoute(points, lengths.ToImmutable());
-        if (!double.IsFinite(result.Perimeter) || result.Perimeter <= 0) return false;
+        if (!double.IsFinite(perimeter) || perimeter <= 0) return false;
+        var result = new QuantizedRoute(points, lengths.MoveToImmutable(), perimeter);
         // Quantization can introduce a crossing, collapse a lobe, or turn a
         // very small loop into a zero-area ring even when every individual
         // segment remains non-zero.  Such a route cannot be emitted safely.
         try
         {
-            var ring = new LinearRing(points
-                .Select(point => new Coordinate(point.X, point.Y)).ToArray());
-            var polygon = new Polygon(ring);
+            var coordinates = new Coordinate[points.Length];
+            for (var i = 0; i < points.Length; i++)
+                coordinates[i] = new Coordinate(points[i].X, points[i].Y);
+            var ring = Factory.CreateLinearRing(coordinates);
+            var polygon = Factory.CreatePolygon(ring);
             if (polygon.IsEmpty || polygon.Area <= 0 || !polygon.IsValid) return false;
         }
         catch (ArgumentException)
@@ -104,34 +112,53 @@ internal static class RouteGeometryHelper
         hasEffectiveMovement = false;
         if (!double.IsFinite(distance) || distance < 0 ||
             !TryQuantizeClosedRoute(route, out var quantized)) return false;
+        return TryAdvanceAlongQuantizedRoute(quantized, 0, distance, out position, out hasEffectiveMovement);
+    }
+
+    /// <summary>
+    /// Advances along an already-validated quantized closed route starting at
+    /// <paramref name="startVertexIndex"/> without re-validating polygon topology.
+    /// </summary>
+    internal static bool TryAdvanceAlongQuantizedRoute(QuantizedRoute quantized, int startVertexIndex,
+        double distance, out RoutePosition position, out bool hasEffectiveMovement)
+    {
+        position = default;
+        hasEffectiveMovement = false;
+        if (!double.IsFinite(distance) || distance < 0 ||
+            quantized.Points.IsDefaultOrEmpty || quantized.SegmentLengths.IsDefaultOrEmpty) return false;
+        var segmentCount = quantized.SegmentLengths.Length;
+        if ((uint)startVertexIndex >= (uint)segmentCount) return false;
 
         var perimeter = quantized.Perimeter;
+        if (!double.IsFinite(perimeter) || perimeter <= 0) return false;
         var remaining = distance % perimeter;
         var tolerance = Math.Max(1e-12, perimeter * 1e-12);
+        var startPoint = quantized.Points[startVertexIndex];
         // A complete lap necessarily emitted at least one non-zero segment,
         // even when the final endpoint wraps back to the entry point.
         hasEffectiveMovement = distance > tolerance && distance >= perimeter - tolerance;
         if (remaining <= tolerance || perimeter - remaining <= tolerance)
         {
-            position = new(quantized.Points[0], 0);
+            position = new(startPoint, startVertexIndex);
             return true;
         }
 
-        for (var index = 0; index < quantized.SegmentLengths.Length; index++)
+        for (var offset = 0; offset < segmentCount; offset++)
         {
-            var length = quantized.SegmentLengths[index];
+            var edge = (startVertexIndex + offset) % segmentCount;
+            var length = quantized.SegmentLengths[edge];
             if (remaining <= length + tolerance)
             {
                 var fraction = Math.Clamp(remaining / length, 0, 1);
-                var a = quantized.Points[index];
-                var b = quantized.Points[index + 1];
+                var a = quantized.Points[edge];
+                var b = quantized.Points[edge + 1];
                 var point = fraction >= 1 - tolerance
                     ? b
                     : Quantize(new Point2(a.X + (b.X - a.X) * fraction,
                         a.Y + (b.Y - a.Y) * fraction));
-                position = new(point, (index + 1) % quantized.SegmentLengths.Length);
+                position = new(point, (edge + 1) % segmentCount);
                 // An almost complete lap can round back to the entry point.
-                hasEffectiveMovement |= index > 0 || point != quantized.Points[0];
+                hasEffectiveMovement |= offset > 0 || point != startPoint;
                 return true;
             }
             remaining -= length;
@@ -140,7 +167,7 @@ internal static class RouteGeometryHelper
         // Floating-point accumulation can leave a residual smaller than the
         // final tolerance. In that case the mathematically closed endpoint is
         // the start point, which is also what the NC writer emits.
-        position = new(quantized.Points[0], 0);
+        position = new(startPoint, startVertexIndex);
         return true;
     }
 

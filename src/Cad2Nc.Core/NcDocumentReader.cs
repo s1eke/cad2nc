@@ -138,18 +138,31 @@ public static class NcDocumentReader
 
     private static (string Code, string? Notice) Decode(byte[] bytes)
     {
-        if (bytes.AsSpan().StartsWith(new byte[] { 0xEF, 0xBB, 0xBF }))
-            return (new UTF8Encoding(false, true).GetString(bytes, 3, bytes.Length - 3), null);
-        if (bytes.AsSpan().StartsWith(new byte[] { 0xFF, 0xFE }))
-            return (new UnicodeEncoding(false, false, true).GetString(bytes, 2, bytes.Length - 2), null);
-        if (bytes.AsSpan().StartsWith(new byte[] { 0xFE, 0xFF }))
-            return (new UnicodeEncoding(true, false, true).GetString(bytes, 2, bytes.Length - 2), null);
+        var span = bytes.AsSpan();
+        try
+        {
+            if (span.StartsWith(new byte[] { 0xEF, 0xBB, 0xBF }))
+                return (new UTF8Encoding(false, true).GetString(bytes, 3, bytes.Length - 3), null);
+            // Check 4-byte UTF-32 BOMs before 2-byte UTF-16 LE (FF FE is a prefix of FF FE 00 00).
+            if (span.StartsWith(new byte[] { 0xFF, 0xFE, 0x00, 0x00 }))
+                return (new UTF32Encoding(bigEndian: false, byteOrderMark: false, throwOnInvalidCharacters: true).GetString(bytes, 4, bytes.Length - 4), null);
+            if (span.StartsWith(new byte[] { 0x00, 0x00, 0xFE, 0xFF }))
+                return (new UTF32Encoding(bigEndian: true, byteOrderMark: false, throwOnInvalidCharacters: true).GetString(bytes, 4, bytes.Length - 4), null);
+            if (span.StartsWith(new byte[] { 0xFF, 0xFE }))
+                return (new UnicodeEncoding(false, false, true).GetString(bytes, 2, bytes.Length - 2), null);
+            if (span.StartsWith(new byte[] { 0xFE, 0xFF }))
+                return (new UnicodeEncoding(true, false, true).GetString(bytes, 2, bytes.Length - 2), null);
+        }
+        catch (DecoderFallbackException error)
+        {
+            throw new InvalidDataException("无法识别 NC 文本编码，请使用 UTF-8、UTF-16、UTF-32 或 GB18030。", error);
+        }
         try { return (new UTF8Encoding(false, true).GetString(bytes), null); }
         catch (DecoderFallbackException)
         {
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             try { return (Encoding.GetEncoding("GB18030", EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback).GetString(bytes), "未检测到 UTF 编码，按 GB18030 读取文本。"); }
-            catch (DecoderFallbackException error) { throw new InvalidDataException("无法识别 NC 文本编码，请使用 UTF-8、UTF-16 或 GB18030。", error); }
+            catch (DecoderFallbackException error) { throw new InvalidDataException("无法识别 NC 文本编码，请使用 UTF-8、UTF-16、UTF-32 或 GB18030。", error); }
         }
     }
 }

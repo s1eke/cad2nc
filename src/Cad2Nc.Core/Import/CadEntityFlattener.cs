@@ -69,7 +69,8 @@ internal sealed class CadEntityFlattener
     {
         var transform = CadTransform.Scale(scale, scale, scale);
         var blocks = new HashSet<BlockRecord>(ReferenceEqualityComparer.Instance);
-        foreach (var entity in document.Entities) Expand(entity, transform, "0", blocks, 0);
+        var defaultLayer = document.Layers.FirstOrDefault(l => l.Name == "0");
+        foreach (var entity in document.Entities) Expand(entity, transform, "0", defaultLayer, blocks, 0);
         if (maxZ - minZ > ZTolerance)
             throw new CadImportException("Machining entities lie on multiple Z planes; partial NC output is not allowed.");
         return lines;
@@ -78,13 +79,21 @@ internal sealed class CadEntityFlattener
     private double ZTolerance => Math.Max(1e-6, Math.Max(options.FlatteningTolerance, options.SnapTolerance));
     private double CurveTolerance => Math.Min(options.FlatteningTolerance, CurvePrecisionCap);
 
-    private void Expand(Entity entity, CadTransform transform, string inheritedLayer, HashSet<BlockRecord> visiting, int depth)
+    private static bool IsLayerHidden(Layer? layer) =>
+        layer is not null && (!layer.IsOn || layer.Flags.HasFlag(LayerFlags.Frozen));
+
+    private void Expand(Entity entity, CadTransform transform, string inheritedLayer, Layer? inheritedLayerRecord, HashSet<BlockRecord> visiting, int depth)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (++visitedEntities > options.Limits.MaxMachiningEntities)
             throw new CadImportException("Drawing exceeds the machining entities resource limit.");
-        var layer = entity.Layer?.Name ?? "0";
-        if (layer == "0") layer = inheritedLayer;
+        if (entity.IsInvisible) return;
+        var ownLayer = entity.Layer;
+        var effectiveLayer = ownLayer is null || ownLayer.Name == "0"
+            ? inheritedLayerRecord ?? ownLayer
+            : ownLayer;
+        var layer = effectiveLayer?.Name ?? inheritedLayer;
+        if (IsLayerHidden(effectiveLayer)) return;
         if (entity is Insert insert)
         {
             var block = insert.Block;
@@ -109,7 +118,7 @@ internal sealed class CadEntityFlattener
                 var cell = placement.Then(CadTransform.Translation(new(column * insert.ColumnSpacing, row * insert.RowSpacing, 0)))
                     .Then(CadTransform.Scale(insert.XScale, insert.YScale, insert.ZScale))
                     .Then(CadTransform.Translation(CadVector.From(block.BlockEntity.BasePoint) * -1));
-                foreach (var child in block.Entities) Expand(child, cell, layer, visiting, depth + 1);
+                foreach (var child in block.Entities) Expand(child, cell, layer, effectiveLayer, visiting, depth + 1);
             }
             visiting.Remove(block);
             return;
@@ -147,9 +156,16 @@ internal sealed class CadEntityFlattener
                 CheckControlCount(polyline.Vertices.Count);
                 closed = polyline.IsClosed;
                 // Legacy DXF fitted POLYLINE records already contain the stored vertex/bulge
-                // path. Preserve that representation instead of refitting the vertices.
-                points = PolylinePoints(polyline.Vertices.Select(v => (new CadVector(v.Location.X, v.Location.Y, polyline.Elevation), v.Bulge)).ToArray(),
-                    closed, transform.Then(CadTransform.Ocs(polyline.Normal)));
+                // path. Preserve that representation instead of refitting the vertices, while
+                // skipping spline-frame control vertices (DXF group 70 bit 16) that belong
+                // to the control polygon rather than the fitted curve.
+                var splineFit = ((int)polyline.Flags & 4) != 0;
+                var vertices2d = (splineFit
+                    ? polyline.Vertices.Where(v => ((int)v.Flags & 16) == 0)
+                    : polyline.Vertices)
+                    .Select(v => (new CadVector(v.Location.X, v.Location.Y, polyline.Elevation), v.Bulge))
+                    .ToArray();
+                points = PolylinePoints(vertices2d, closed, transform.Then(CadTransform.Ocs(polyline.Normal)));
                 break;
             case Polyline3D polyline:
                 CheckControlCount(polyline.Vertices.Count);
@@ -273,15 +289,57 @@ internal sealed class CadEntityFlattener
             throw new CadImportException("Curve exceeds the flattened vertices resource limit.");
         var segments = Math.Max(1, (int)required);
         CheckPendingVertices(segments + 1 + extremaFractions.Count);
-        var parameters = Enumerable.Range(0, segments + 1).Select(i => (double)i / segments)
-            .Concat(extremaFractions).Where(t => t >= 0 && t <= 1).Distinct().Order().ToArray();
-        var result = new List<CadVector>(parameters.Length);
-        foreach (var parameter in parameters)
+        var fullCircle = Math.Abs(Math.Abs(sweep) - Math.Tau) < 1e-12;
+        var samples = new List<(double T, int Priority)>(segments + 1 + extremaFractions.Count) { (0.0, 2) };
+        for (var i = 1; i < segments; i++)
+            samples.Add(((double)i / segments, 0));
+        samples.Add((1.0, 2));
+        foreach (var fraction in extremaFractions)
+            if (fraction > 0 && fraction < 1) samples.Add((fraction, 1));
+        samples.Sort((a, b) =>
+        {
+            var cmp = a.T.CompareTo(b.T);
+            return cmp != 0 ? cmp : b.Priority.CompareTo(a.Priority);
+        });
+        // Prevent extremum insertion from creating sub-0.001 mm micro-segments
+        // next to uniform samples while preserving exact endpoints and extrema.
+        var minSpacing = Math.Min(0.002, radiusBound * 0.25);
+        var minSpacingSq = minSpacing * minSpacing;
+        static double DistanceXySq(CadVector a, CadVector b)
+        {
+            var dx = a.X - b.X; var dy = a.Y - b.Y;
+            return dx * dx + dy * dy;
+        }
+        var kept = new List<(CadVector Point, int Priority)>(samples.Count);
+        foreach (var sample in samples)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            result.Add(Evaluate(start + sweep * parameter));
+            var point = sample.T == 1.0 && fullCircle && kept.Count > 0
+                ? kept[0].Point
+                : Evaluate(start + sweep * sample.T);
+            if (kept.Count == 0)
+            {
+                kept.Add((point, sample.Priority));
+                continue;
+            }
+            var previous = kept[^1];
+            if (sample.Priority < 2 && DistanceXySq(previous.Point, point) < minSpacingSq)
+            {
+                if (sample.Priority > previous.Priority)
+                    kept[^1] = (point, sample.Priority);
+                continue;
+            }
+            kept.Add((point, sample.Priority));
         }
-        if (Math.Abs(Math.Abs(sweep) - Math.Tau) < 1e-12) result[^1] = result[0];
+        while (kept.Count > (fullCircle ? 4 : 2) &&
+               kept[^2].Priority < 2 &&
+               DistanceXySq(kept[^2].Point, kept[^1].Point) < minSpacingSq)
+        {
+            kept.RemoveAt(kept.Count - 2);
+        }
+        var result = new List<CadVector>(kept.Count);
+        for (var i = 0; i < kept.Count; i++) result.Add(kept[i].Point);
+        if (fullCircle && result.Count > 1) result[^1] = result[0];
         return result;
     }
 
@@ -407,10 +465,12 @@ internal sealed class CadEntityFlattener
     {
         var count = source.FitPoints.Count;
         if (count < 2) throw new CadImportException("SPLINE requires at least two distinct fit points.");
-        if ((long)(count - 1) * 3 + 1 > options.Limits.MaxEntityVertices)
-            throw new CadImportException("Fit-point SPLINE exceeds the control vertex resource limit.");
         var points = source.FitPoints.Select(CadVector.From).ToArray();
         ValidateBounds(points.Select(transform.Point));
+        if (source.IsClosed)
+            return InterpolateClosedFitSpline(source, points);
+        if ((long)(count - 1) * 3 + 1 > options.Limits.MaxEntityVertices)
+            throw new CadImportException("Fit-point SPLINE exceeds the control vertex resource limit.");
         var widths = new double[count - 1]; var total = 0.0;
         for (var i = 0; i < widths.Length; i++)
         {
@@ -467,6 +527,95 @@ internal sealed class CadEntityFlattener
             result.ControlPoints.Add(ToXyz(points[i + 1]));
             parameter += h;
             if (i < count - 2) result.Knots.AddRange(new[] { parameter, parameter, parameter });
+        }
+        result.Knots.AddRange(new double[] { 1, 1, 1, 1 });
+        return result;
+    }
+
+    private Spline InterpolateClosedFitSpline(Spline source, CadVector[] rawPoints)
+    {
+        var n = rawPoints.Length;
+        if (n > 1 && (rawPoints[0] - rawPoints[^1]).Length <= 1e-12) n--;
+        if (n < 3) throw new CadImportException("Closed fit-point SPLINE requires at least three distinct fit points.");
+        if ((long)n * 3 + 1 > options.Limits.MaxEntityVertices)
+            throw new CadImportException("Fit-point SPLINE exceeds the control vertex resource limit.");
+        var widths = new double[n]; var total = 0.0;
+        for (var i = 0; i < n; i++)
+        {
+            widths[i] = (rawPoints[(i + 1) % n] - rawPoints[i]).Length;
+            if (!double.IsFinite(widths[i]) || widths[i] <= 1e-12)
+                throw new CadImportException("SPLINE has coincident or invalid consecutive fit points.");
+            total += widths[i];
+        }
+        for (var i = 0; i < n; i++) widths[i] /= total;
+
+        // Solve the strictly diagonally dominant cyclic tridiagonal C2 system via Sherman-Morrison.
+        var lower = new double[n]; var diagonal = new double[n]; var upper = new double[n];
+        var rhs = new CadVector[n];
+        for (var i = 0; i < n; i++)
+        {
+            var prev = (i - 1 + n) % n;
+            var next = (i + 1) % n;
+            lower[i] = widths[prev];
+            diagonal[i] = 2 * (widths[prev] + widths[i]);
+            upper[i] = widths[i];
+            rhs[i] = ((rawPoints[next] - rawPoints[i]) * (1 / widths[i]) -
+                (rawPoints[i] - rawPoints[prev]) * (1 / widths[prev])) * 6;
+        }
+        var alpha = lower[0];
+        var beta = upper[n - 1];
+        var gamma = -diagonal[0];
+        var diagMod = (double[])diagonal.Clone();
+        diagMod[0] -= gamma;
+        diagMod[n - 1] -= alpha * beta / gamma;
+        var u = new double[n]; u[0] = gamma; u[n - 1] = beta;
+        var y = (CadVector[])rhs.Clone();
+        var z = (double[])u.Clone();
+        for (var i = 1; i < n; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var ratio = lower[i] / diagMod[i - 1];
+            diagMod[i] -= ratio * upper[i - 1];
+            y[i] -= y[i - 1] * ratio;
+            z[i] -= z[i - 1] * ratio;
+            if (!(diagMod[i] > 0) || !double.IsFinite(diagMod[i]))
+                throw new CadImportException("Fit-point SPLINE interpolation is singular.");
+        }
+        var solY = new CadVector[n];
+        var solZ = new double[n];
+        solY[n - 1] = y[n - 1] * (1 / diagMod[n - 1]);
+        solZ[n - 1] = z[n - 1] / diagMod[n - 1];
+        for (var i = n - 2; i >= 0; i--)
+        {
+            solY[i] = (y[i] - solY[i + 1] * upper[i]) * (1 / diagMod[i]);
+            solZ[i] = (z[i] - upper[i] * solZ[i + 1]) / diagMod[i];
+        }
+        var vLast = alpha / gamma;
+        var denom = 1.0 + solZ[0] + vLast * solZ[n - 1];
+        if (Math.Abs(denom) <= 1e-15 || !double.IsFinite(denom))
+            throw new CadImportException("Fit-point SPLINE interpolation is singular.");
+        var dotVY = solY[0] + solY[n - 1] * vLast;
+        var second = new CadVector[n];
+        for (var i = 0; i < n; i++) second[i] = solY[i] - dotVY * (solZ[i] / denom);
+
+        var result = new Spline { Degree = 3, Flags = (source.Flags | SplineFlags.Closed) & ~SplineFlags.Rational };
+        static XYZ ToXyz(CadVector p) => new(p.X, p.Y, p.Z);
+        result.ControlPoints.Add(ToXyz(rawPoints[0]));
+        result.Knots.AddRange(new double[] { 0, 0, 0, 0 });
+        var parameter = 0.0;
+        for (var i = 0; i < n; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var next = (i + 1) % n;
+            var h = widths[i];
+            var chordDerivative = (rawPoints[next] - rawPoints[i]) * (1 / h);
+            var initialDerivative = chordDerivative - (second[i] * 2 + second[next]) * (h / 6);
+            var finalDerivative = chordDerivative + (second[i] + second[next] * 2) * (h / 6);
+            result.ControlPoints.Add(ToXyz(rawPoints[i] + initialDerivative * (h / 3)));
+            result.ControlPoints.Add(ToXyz(rawPoints[next] - finalDerivative * (h / 3)));
+            result.ControlPoints.Add(ToXyz(rawPoints[next]));
+            parameter += h;
+            if (i < n - 1) result.Knots.AddRange(new[] { parameter, parameter, parameter });
         }
         result.Knots.AddRange(new double[] { 1, 1, 1, 1 });
         return result;

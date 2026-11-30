@@ -118,11 +118,16 @@ public sealed record ConversionConfig
     {
         var errors = new Dictionary<string, string>();
         void Range(string field, double value, double min, double max) { if (!double.IsFinite(value) || value < min || value > max) errors[field] = $"数值应在 {min:g} 至 {max:g} 之间"; }
-        void Resolution(string field, double value) { if (double.IsFinite(value) && Math.Abs(value * 1000 - Math.Round(value * 1000)) > 1e-8) errors[field] = "精度最多为 0.001 mm"; }
+        void Resolution(string field, double value)
+        {
+            if (errors.ContainsKey(field) || !double.IsFinite(value) || Math.Abs(value) > 1_000_000) return;
+            var scaled = (decimal)value * 1000m;
+            if (Math.Abs(scaled - Math.Round(scaled)) > 1e-8m) errors[field] = "精度最多为 0.001 mm";
+        }
         if (Tool is null || Machining is null || Machine is null) { errors["Config"] = "参数不完整"; return errors; }
         Range(nameof(Tool.ToolNumber), Tool.ToolNumber, 1, 9999);
         Range(nameof(Tool.LengthOffset), Tool.LengthOffset, 1, 9999);
-        Range(nameof(Tool.Diameter), Tool.Diameter, double.Epsilon, 10000);
+        Range(nameof(Tool.Diameter), Tool.Diameter, 0.001, 10000);
         if (string.IsNullOrWhiteSpace(Tool.ToolType)) errors[nameof(Tool.ToolType)] = "请输入刀具名称";
         if (!Enum.IsDefined(Tool.SpindleDirection)) errors[nameof(Tool.SpindleDirection)] = "主轴方向无效";
         if (!Enum.IsDefined(Machining.CutDirection)) errors[nameof(Machining.CutDirection)] = "走刀方向无效";
@@ -150,13 +155,6 @@ public sealed record ConversionConfig
         if (Machining.CuttingDepth >= SurfaceZ) errors[nameof(Machining.CuttingDepth)] = "最终 Z 必须低于板材上表面";
         if (Machining.SafeZ <= SurfaceZ) errors[nameof(Machining.SafeZ)] = "安全 Z 必须高于板材上表面";
         if (Machine.ParkAtEnd && Machine.ParkZ < Machining.SafeZ) errors[nameof(Machine.ParkZ)] = "停车 Z 不能低于安全 Z";
-        Resolution(nameof(Machining.CuttingDepth), Machining.CuttingDepth);
-        Resolution(nameof(Machining.SafeZ), Machining.SafeZ);
-        Resolution(nameof(Machining.BoardThickness), Machining.BoardThickness);
-        Resolution(nameof(Machining.RampLength), Machining.RampLength);
-        Resolution(nameof(Machine.ParkX), Machine.ParkX);
-        Resolution(nameof(Machine.ParkY), Machine.ParkY);
-        Resolution(nameof(Machine.ParkZ), Machine.ParkZ);
         if (Machining.LeaveSkin > 0)
         {
             if (Machining.LeaveSkin >= Machining.BoardThickness)
@@ -164,6 +162,27 @@ public sealed record ConversionConfig
             else if (Machining.CuttingDepth >= SurfaceZ - Machining.BoardThickness + Machining.LeaveSkin)
                 errors[nameof(Machining.LeaveSkin)] = "最终 Z 必须低于留皮层，才能生成第二遍切割";
         }
+        if (Machining.LayeredCutting &&
+            !errors.ContainsKey(nameof(Machining.MaxStepDown)) &&
+            !errors.ContainsKey(nameof(Machining.CuttingDepth)) &&
+            !errors.ContainsKey(nameof(Machining.BoardThickness)) &&
+            !errors.ContainsKey(nameof(Machining.LeaveSkin)))
+        {
+            var passCount = Machining.LeaveSkin > 0
+                ? Math.Ceiling((Machining.BoardThickness - Machining.LeaveSkin) / Machining.MaxStepDown - 1e-12) + 1
+                : Math.Ceiling(Math.Abs(SurfaceZ - Machining.CuttingDepth) / Machining.MaxStepDown - 1e-12);
+            if (!double.IsFinite(passCount) || passCount > NcGenerator.MaxDepthPasses)
+                errors[nameof(Machining.MaxStepDown)] = $"分层数量超过 {NcGenerator.MaxDepthPasses} 层上限";
+        }
+        Resolution(nameof(Machining.CuttingDepth), Machining.CuttingDepth);
+        Resolution(nameof(Machining.SafeZ), Machining.SafeZ);
+        Resolution(nameof(Machining.MaxStepDown), Machining.MaxStepDown);
+        Resolution(nameof(Machining.LeaveSkin), Machining.LeaveSkin);
+        Resolution(nameof(Machining.BoardThickness), Machining.BoardThickness);
+        Resolution(nameof(Machining.RampLength), Machining.RampLength);
+        Resolution(nameof(Machine.ParkX), Machine.ParkX);
+        Resolution(nameof(Machine.ParkY), Machine.ParkY);
+        Resolution(nameof(Machine.ParkZ), Machine.ParkZ);
         return errors;
     }
     public void Validate()
@@ -190,14 +209,18 @@ public sealed class Contour
     public Contour(string id, string layer, Polygon geometry, bool isOuterCandidate = false, IEnumerable<string>? sourceEntityTypes = null,
         CutSide defaultCutSide = CutSide.Outside)
     {
-        if (string.IsNullOrWhiteSpace(id) || geometry.IsEmpty || geometry.Area <= 0 || !geometry.IsValid)
+        ArgumentNullException.ThrowIfNull(layer);
+        ArgumentNullException.ThrowIfNull(geometry);
+        if (!Enum.IsDefined(defaultCutSide))
+            throw new ArgumentOutOfRangeException(nameof(defaultCutSide));
+        if (string.IsNullOrWhiteSpace(id) || geometry.IsEmpty || geometry.NumInteriorRings != 0 || geometry.Area <= 0 || !geometry.IsValid)
             throw new ArgumentException("轮廓必须是有效的非空闭环");
         Id = id; Layer = layer; this.geometry = (Polygon)geometry.Copy(); IsOuterCandidate = isOuterCandidate;
         DefaultCutSide = defaultCutSide;
         SourceEntityTypes = (sourceEntityTypes ?? []).ToImmutableArray();
-        Points = geometry.ExteriorRing.Coordinates.Select(c => new Point2(c.X, c.Y)).ToImmutableArray();
+        Points = this.geometry.ExteriorRing.Coordinates.Select(c => new Point2(c.X, c.Y)).ToImmutableArray();
         Bounds = Bounds2.FromPoints(Points);
-        var normalized = (Polygon)geometry.Copy(); normalized.Normalize();
+        var normalized = (Polygon)this.geometry.Copy(); normalized.Normalize();
         Fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(layer).Concat(normalized.AsBinary()).ToArray()));
     }
 }
@@ -227,7 +250,7 @@ public sealed record PlanningRequest(CadDocument Document, ConversionConfig Conf
     ImmutableDictionary<string, ContourSelection> Selection, long Revision = 0, WorkpieceSetup? Workpiece = null)
 {
     public string Fingerprint => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-        Document.SourceHash + JsonSerializer.Serialize(Config) + JsonSerializer.Serialize(Workpiece ?? new()) + JsonSerializer.Serialize(Selection.OrderBy(p => p.Key)))));
+        Document.SourceHash + JsonSerializer.Serialize(Config) + JsonSerializer.Serialize(Workpiece ?? new()) + JsonSerializer.Serialize(Selection.OrderBy(p => p.Key, StringComparer.Ordinal)))));
 }
 
 public sealed record Toolpath(string ContourId, string Layer, ImmutableArray<Point2> Points,

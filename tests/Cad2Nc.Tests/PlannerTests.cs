@@ -527,7 +527,7 @@ public sealed class PlannerTests
         var document = Document(Rectangle("STOCK", 0, 0, 100, 100, sheet: true), tinyEdge);
         var config = new ConversionConfig
         {
-            Tool = new() { Diameter = .0001 },
+            Tool = new() { Diameter = 0.001 },
             Machining = new() { EdgeAllowance = 0, PrioritizePartStability = true, EntryMode = EntryMode.Vertical }
         };
         var plan = ToolpathPlanner.Generate(Request(document, config, ("STOCK", false, CutSide.Outside)));
@@ -541,22 +541,23 @@ public sealed class PlannerTests
     [Fact]
     public void StableEntryRejectsRoutesThatCollapseAfterManualOriginQuantization()
     {
-        // Keep the physical profile large enough to plan, but retain a very
-        // short collinear source segment.  With this fractional manual origin
-        // the segment endpoints land in one NC bin; every rotated candidate
-        // would therefore emit a zero-length move and must be rejected.
-        var contour = new Contour("PART", "CUT", Polygon(
-            (0, 0), (20, 0), (20, 20), (10.0012, 20), (10.0004, 20), (0, 20)));
-        var document = Document(Rectangle("STOCK", -10, -10, 100, 100, sheet: true), contour);
+        // An inside hole whose offset centre ring is 0.0008 x 0.0008 mm remains
+        // a valid positive-area polygon before rounding, but collapses to a
+        // single 0.001 mm bin at ManualOrigin (0, 0) while surviving as a
+        // 0.001 x 0.001 mm square at ManualOrigin (0.0001, 0.0001).
+        var hole = Rectangle("PART", 10, 10, 0.0018, 0.0018);
+        var document = Document(Rectangle("STOCK", -10, -10, 100, 100, sheet: true), hole);
         var config = new ConversionConfig
         {
             OriginMode = OriginMode.Manual,
-            Tool = new() { Diameter = 2e-12 },
+            Tool = new() { Diameter = 0.001 },
             Machining = new() { EdgeAllowance = 0, PrioritizePartStability = true }
         };
-        var selection = document.DefaultSelection.SetItem("STOCK", new(false));
+        var selection = document.DefaultSelection
+            .SetItem("STOCK", new(false))
+            .SetItem("PART", new(true, CutSide.Inside));
         var request = new PlanningRequest(document, config, selection,
-            Workpiece: new() { SheetContourId = "STOCK", ManualOrigin = new(-0.0001, 0.0002) });
+            Workpiece: new() { SheetContourId = "STOCK", ManualOrigin = new(0, 0) });
 
         var plan = ToolpathPlanner.Generate(request);
         var fallback = Assert.Single(plan.Diagnostics,
@@ -567,13 +568,13 @@ public sealed class PlannerTests
         Assert.Contains("量化", fallback.Message);
         Assert.DoesNotContain(plan.Diagnostics,
             diagnostic => diagnostic.Code == "plan.stable_sheet_unknown");
-        Assert.Equal(new Point2(-0.0001, 0.0002), plan.Origin);
+        Assert.Equal(new Point2(0, 0), plan.Origin);
 
-        var absoluteQuantizationPlan = ToolpathPlanner.Generate(request with
+        var shiftedOriginPlan = ToolpathPlanner.Generate(request with
         {
-            Workpiece = new() { SheetContourId = "STOCK", ManualOrigin = new(0, 0) }
+            Workpiece = new() { SheetContourId = "STOCK", ManualOrigin = new(0.0001, 0.0001) }
         });
-        Assert.DoesNotContain(absoluteQuantizationPlan.Diagnostics,
+        Assert.DoesNotContain(shiftedOriginPlan.Diagnostics,
             diagnostic => diagnostic.Code == "plan.stable_entry_fallback");
     }
 

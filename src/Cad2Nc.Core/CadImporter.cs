@@ -41,8 +41,7 @@ public sealed class CadImporter : ICadImporter
                 if (e.NotificationType == NotificationType.Error)
                     throw new CadImportException("CAD reader reported an error; partial geometry is not accepted: " + e.Message, e.Exception);
                 var message = e.Message ?? "Unspecified CAD reader notification.";
-                if (diagnosticBytes + Encoding.UTF8.GetByteCount(message) > options.Limits.MaxDiagnosticBytes) { truncated++; return; }
-                diagnosticBytes += Encoding.UTF8.GetByteCount(message);
+                if (message.Length > options.Limits.MaxDiagnosticBytes) { truncated++; return; }
                 // These messages describe ordering tables and retained non-graphical objects,
                 // not missing model-space entities. All other reader omissions stay reviewable.
                 var referenceOnly = message.Contains("in SortEntitiesTable", StringComparison.OrdinalIgnoreCase) ||
@@ -50,9 +49,25 @@ public sealed class CadImporter : ICadImporter
                     message.Contains("Unknown non graphical", StringComparison.OrdinalIgnoreCase);
                 var code = referenceOnly ? "reader.reference" : "reader.unsupported";
                 var severity = referenceOnly ? DiagnosticSeverity.Information : DiagnosticSeverity.Warning;
-                var text = Regex.Replace(message, @"(?<=handle )[0-9A-Fa-f]+|(?<=handle: )[0-9A-Fa-f]+|(?<=\|)[0-9A-Fa-f]+", "…", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+                string text;
+                try
+                {
+                    text = Regex.Replace(message, @"(?<=handle )[0-9A-Fa-f]+|(?<=handle: )[0-9A-Fa-f]+|(?<=\|)[0-9A-Fa-f]+", "…", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+                }
+                catch (RegexMatchTimeoutException)
+                {
+                    text = message;
+                }
                 var key = (code, text, severity, !referenceOnly);
-                messages[key] = messages.GetValueOrDefault(key) + 1;
+                if (messages.TryGetValue(key, out var existing))
+                {
+                    messages[key] = existing + 1;
+                    return;
+                }
+                var textBytes = Encoding.UTF8.GetByteCount(text);
+                if (diagnosticBytes + textBytes > options.Limits.MaxDiagnosticBytes) { truncated++; return; }
+                diagnosticBytes += textBytes;
+                messages[key] = 1;
             }
             ACadSharp.CadDocument drawing;
             if (extension == ".dwg")

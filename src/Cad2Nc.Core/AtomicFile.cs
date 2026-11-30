@@ -11,9 +11,11 @@ public static class AtomicFile
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(encoding);
         var target = Path.GetFullPath(path);
-        var directory = Path.GetDirectoryName(target)!;
+        var directory = Path.GetDirectoryName(target);
+        if (string.IsNullOrEmpty(directory))
+            throw new ArgumentException("目标文件路径不能是根目录。", nameof(path));
         Directory.CreateDirectory(directory);
-        var temporary = Path.Combine(directory, $".{Path.GetFileName(target)}.{Guid.NewGuid():N}.tmp");
+        var temporary = Path.Combine(directory, $".cad2nc.{Guid.NewGuid():N}.tmp");
         try
         {
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))

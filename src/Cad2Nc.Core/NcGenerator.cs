@@ -99,6 +99,9 @@ public static class NcGenerator
             Line($"T{tool.ToolNumber.ToString(Invariant)}{(machine.ToolChange == ToolChangeMode.ToolWithM06 ? " M06" : "")}");
             Line($"{(tool.SpindleDirection == SpindleDirection.Clockwise ? "M03" : "M04")} S{machining.SpindleSpeed.ToString(Invariant)}");
             Line($"G43 H{tool.LengthOffset.ToString(Invariant)}");
+            // Retract Z independently to SafeZ before the first XY rapid so the
+            // cutter clears stock and clamps regardless of starting spindle height.
+            Line($"G00 Z{safeZ} F{lncRetractFeed}");
         }
         else
         {
@@ -191,11 +194,16 @@ public static class NcGenerator
         {
             var bottomZ = config.SurfaceZ - machining.BoardThickness;
             var skinZ = bottomZ + machining.LeaveSkin;
-            // A positive leave-skin value is always an explicit two-pass
-            // operation: first leave the configured bottom skin, then make
-            // the exact final cut. Configuration validation rejects a final
-            // depth at or above this layer, so these levels stay distinct.
-            return Array.AsReadOnly(new[] { skinZ, machining.CuttingDepth });
+            // When layered cutting is disabled, a positive leave-skin value is an
+            // explicit two-pass operation: first leave the configured bottom skin,
+            // then make the exact final cut. When layered cutting is enabled, step
+            // down from SurfaceZ to skinZ using MaxStepDown before the final pass.
+            if (!machining.LayeredCutting)
+                return Array.AsReadOnly(new[] { skinZ, machining.CuttingDepth });
+
+            var passes = BuildSteppedPasses(config.SurfaceZ, skinZ, machining.MaxStepDown, MaxDepthPasses - 1, nameof(config));
+            passes.Add(machining.CuttingDepth);
+            return passes.AsReadOnly();
         }
         // Stable ordering is independent from Z-depth layering.  Only an
         // explicitly enabled layered-cutting setting may create intermediate
@@ -203,20 +211,25 @@ public static class NcGenerator
         if (!machining.LayeredCutting)
             return Array.AsReadOnly(new[] { machining.CuttingDepth });
 
-        var distance = Math.Abs(config.SurfaceZ - machining.CuttingDepth);
-        var count = Math.Ceiling(distance / machining.MaxStepDown - 1e-12);
-        if (!double.IsFinite(count) || count > MaxDepthPasses)
-            throw new ArgumentException($"分层数量超过 {MaxDepthPasses} 层上限。", nameof(config));
-        var result = new List<double>((int)count);
-        var direction = machining.CuttingDepth < config.SurfaceZ ? -1 : 1;
-        var fullSteps = (int)Math.Floor(distance / machining.MaxStepDown + 1e-12);
+        return BuildSteppedPasses(config.SurfaceZ, machining.CuttingDepth, machining.MaxStepDown, MaxDepthPasses, nameof(config)).AsReadOnly();
+    }
+
+    private static List<double> BuildSteppedPasses(double startZ, double targetZ, double maxStepDown, int maxPasses, string paramName)
+    {
+        var distance = Math.Abs(startZ - targetZ);
+        var count = Math.Ceiling(distance / maxStepDown - 1e-12);
+        if (!double.IsFinite(count) || count > maxPasses)
+            throw new ArgumentException($"分层数量超过 {MaxDepthPasses} 层上限。", paramName);
+        var result = new List<double>((int)Math.Max(1, count));
+        var direction = targetZ < startZ ? -1 : 1;
+        var fullSteps = (int)Math.Floor(distance / maxStepDown + 1e-12);
         for (var i = 1; i <= fullSteps; i++)
-            result.Add(config.SurfaceZ + direction * machining.MaxStepDown * i);
-        if (result.Count == 0 || Math.Abs(result[^1] - machining.CuttingDepth) > Math.Max(1e-12, distance * 1e-12))
-            result.Add(machining.CuttingDepth);
+            result.Add(startZ + direction * maxStepDown * i);
+        if (result.Count == 0 || Math.Abs(result[^1] - targetZ) > Math.Max(1e-12, distance * 1e-12))
+            result.Add(targetZ);
         else
-            result[^1] = machining.CuttingDepth;
-        return result.AsReadOnly();
+            result[^1] = targetZ;
+        return result;
     }
 
     public static bool UsesAutomaticSafetyLayering(ConversionConfig config)
@@ -246,7 +259,7 @@ public static class NcGenerator
 
         var perimeter = quantized.Perimeter;
         var target = config.Machining.RampLength;
-        if (!RouteGeometryHelper.TryAdvanceAlongClosedRoute(path.Points, target,
+        if (!RouteGeometryHelper.TryAdvanceAlongQuantizedRoute(quantized, 0, target,
                 out var targetPosition, out var hasEffectiveMovement) || !hasEffectiveMovement)
             throw new ArgumentException($"刀路 {path.ContourId} 的斜坡长度无法可靠计算。");
         // Reject pathological multi-loop ramps before walking them or allocating their points.
@@ -294,13 +307,37 @@ public static class NcGenerator
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(plan);
-        var target = Path.GetFullPath(path);
-        var extension = Path.GetExtension(target);
-        if (extension.Equals(".dwg", StringComparison.OrdinalIgnoreCase) || extension.Equals(".dxf", StringComparison.OrdinalIgnoreCase) ||
-            ResolvedPath(target).Equals(ResolvedPath(plan.Request.Document.SourcePath), StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("NC 输出不能覆盖源 CAD 或使用 DWG/DXF 扩展名。", nameof(path));
+        var target = ValidateOutputPath(path, plan);
         var effectiveConfig = config ?? plan.Config;
         var code = Generate(plan, effectiveConfig, programNumber);
+        return WriteFormatted(target, code, effectiveConfig);
+    }
+
+    internal static string WriteValidated(string path, ToolpathPlan plan, string code, ConversionConfig? config = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(code);
+        var effectiveConfig = config ?? plan.Config;
+        effectiveConfig.Validate();
+        var target = ValidateOutputPath(path, plan);
+        return WriteFormatted(target, code, effectiveConfig);
+    }
+
+    private static string ValidateOutputPath(string path, ToolpathPlan plan)
+    {
+        var target = Path.GetFullPath(path);
+        var extension = Path.GetExtension(target);
+        var sourcePath = plan.Request.Document.SourcePath;
+        if (extension.Equals(".dwg", StringComparison.OrdinalIgnoreCase) || extension.Equals(".dxf", StringComparison.OrdinalIgnoreCase) ||
+            (!string.IsNullOrWhiteSpace(sourcePath) &&
+             ResolvedPath(target).Equals(ResolvedPath(sourcePath), StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException("NC 输出不能覆盖源 CAD 或使用 DWG/DXF 扩展名。", nameof(path));
+        return target;
+    }
+
+    private static string WriteFormatted(string target, string code, ConversionConfig effectiveConfig)
+    {
         // 宝元 LNC 的现场样例不接受 Fanuc 括号注释，并使用 ASCII/CRLF
         // 记录格式。Generate 保留注释供预览和严格回放使用；仅在实际写盘
         // 时按目标机床整理，避免改变既有 Fanuc 输出及其测试语义。

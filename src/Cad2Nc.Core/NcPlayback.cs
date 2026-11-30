@@ -166,7 +166,7 @@ public static partial class NcPlaybackParser
             token.ThrowIfCancellationRequested();
             lineIndex++;
             if (lineIndex >= (external ? NcDocumentReader.MaxLines : 3_000_000)) throw Error(lineIndex, "程序超过播放行数上限。");
-            var block = StripComments(raw, lineIndex, comment =>
+            var block = StripComments(raw, lineIndex, ended ? null : comment =>
             {
                 var match = PathCommentPattern().Match(comment);
                 if (!match.Success) return;
@@ -194,6 +194,7 @@ public static partial class NcPlaybackParser
             var hasArcWord = false;
             var hasReferenceReturn = false;
             var hasTrailer = false;
+            var hasCancelCycle = false;
             // Modal changes apply to the entire block, regardless of word order.
             foreach (var (letter, value) in words)
             {
@@ -211,7 +212,7 @@ public static partial class NcPlaybackParser
                         case 1: mode = NcMotionKind.Linear; break;
                         case 2: mode = NcMotionKind.ArcClockwise; break;
                         case 3: mode = NcMotionKind.ArcCounterclockwise; break;
-                        case 80: mode = null; break;
+                        case 80: hasCancelCycle = true; break;
                         case 20: unitScale = 25.4; break;
                         case 21: unitScale = 1; break;
                         case 28: hasReferenceReturn = true; break;
@@ -247,6 +248,7 @@ public static partial class NcPlaybackParser
                     }
                 }
             }
+            if (hasCancelCycle && !groups.Contains(1)) mode = null;
             if (hasTrailer)
             {
                 if (!IsStandaloneMBlock(words, 17))
@@ -267,7 +269,7 @@ public static partial class NcPlaybackParser
             var hasAxis = values.ContainsKey('X') || values.ContainsKey('Y') || values.ContainsKey('Z');
             if (hasReferenceReturn)
             {
-                if (absolute || !hasAxis || hasArcWord || groups.Contains(1) ||
+                if (absolute || !hasAxis || hasArcWord || groups.Contains(1) || hasCancelCycle ||
                     values.Any(value => value.Key is 'X' or 'Y' or 'Z' && value.Value != 0))
                     throw Error(lineIndex, "G28 仅支持 G91 模式下显式指定回零轴且位移全为 0 的形式（如 G91 G28 Z0），不能与其它运动混用。");
                 // Machine reference coordinates cannot be recovered from work coordinates.
@@ -381,7 +383,8 @@ public static partial class NcPlaybackParser
             radius = double.Hypot(start.X - cx, start.Y - cy);
             var endRadius = double.Hypot(end.X - cx, end.Y - cy);
             if (radius <= 1e-10 || Math.Abs(radius - endRadius) > Math.Max(.01, radius * 1e-6)) throw Error(line, "I/J 圆弧起终点半径不一致或半径为零。");
-            sweep = Sweep(start, end, cx, cy, clockwise, start.X == end.X && start.Y == end.Y);
+            var fullCircle = double.Hypot(end.X - start.X, end.Y - start.Y) <= Math.Max(1e-9, radius * 1e-11);
+            sweep = Sweep(start, end, cx, cy, clockwise, fullCircle);
         }
         Axis(cx, line); Axis(cy, line);
         if (!double.IsFinite(radius) || radius > 1_000_000) throw Error(line, "圆弧半径超过预览范围。");
@@ -399,8 +402,8 @@ public static partial class NcPlaybackParser
 
     internal static int GGroup(double value) => value switch
     {
-        0 or 1 or 2 or 3 or 80 => 1, 17 => 2, 90 or 91 => 3, 90.1 or 91.1 => 4,
-        94 => 5, 20 or 21 => 6, 40 => 7, 43 or 49 => 8,
+        0 or 1 or 2 or 3 => 1, 17 => 2, 90 or 91 => 3, 90.1 or 91.1 => 4,
+        94 => 5, 20 or 21 => 6, 40 => 7, 43 or 49 => 8, 80 => 10,
         54 or 55 or 56 or 57 or 58 or 59 => 12, _ => 0
     };
 

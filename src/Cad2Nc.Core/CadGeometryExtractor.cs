@@ -148,49 +148,122 @@ public sealed class CadGeometryExtractor
 
     // Polygonizer can return the same boundary as a face shell and another face's
     // hole with different vertices or floating-point noise. Compare temporary
-    // precision-reduced copies, never round the geometry used for machining.
+    // precision-reduced copies (plus a grid-free tolerance fallback across rounding
+    // boundaries), never round the geometry used for machining.
     internal List<RingRecord> MergeDuplicateRings(List<RingRecord> records, CancellationToken token = default)
     {
+        const double tolerance = 1e-7;
+        const double cellSize = 1e-4;
         var precision = new PrecisionModel(10_000_000d);
-        var buckets = new Dictionary<(double, double, double, double), List<(int Index, Polygon Geometry)>>();
+        var buckets = new Dictionary<(long X, long Y), List<(int Index, Polygon? Reduced, Envelope Bounds)>>();
         var result = new List<RingRecord>();
         long comparisons = 0;
         foreach (var record in records)
         {
             token.ThrowIfCancellationRequested();
-            var reduced = GeometryPrecisionReducer.Reduce(record.Polygon, precision);
-            // Collapsed or split copies are not evidence of equality.
-            if (reduced is not Polygon polygon || polygon.IsEmpty || !polygon.IsValid || polygon.NumInteriorRings != 0)
-            {
-                result.Add(record);
-                continue;
-            }
-            var bounds = polygon.EnvelopeInternal;
-            var key = (bounds.MinX, bounds.MinY, bounds.MaxX, bounds.MaxY);
-            if (!buckets.TryGetValue(key, out var bucket)) buckets[key] = bucket = [];
+            var reducedGeometry = GeometryPrecisionReducer.Reduce(record.Polygon, precision);
+            var reduced = reducedGeometry is Polygon p && !p.IsEmpty && p.IsValid && p.NumInteriorRings == 0 ? p : null;
+            var bounds = record.Polygon.EnvelopeInternal;
+            var minXLo = (long)Math.Floor((bounds.MinX - tolerance) / cellSize);
+            var minXHi = (long)Math.Floor((bounds.MinX + tolerance) / cellSize);
+            var minYLo = (long)Math.Floor((bounds.MinY - tolerance) / cellSize);
+            var minYHi = (long)Math.Floor((bounds.MinY + tolerance) / cellSize);
             var duplicateIndex = -1;
-            foreach (var candidate in bucket)
+            for (var cx = minXLo; cx <= minXHi && duplicateIndex < 0; cx++)
+            for (var cy = minYLo; cy <= minYHi && duplicateIndex < 0; cy++)
             {
-                token.ThrowIfCancellationRequested();
-                if (++comparisons > options.Limits.MaxTopologyCandidates)
-                    throw new CadImportException("Contour comparisons exceed the safe topology budget.");
-                if (!polygon.EqualsTopologically(candidate.Geometry)) continue;
-                var previous = result[candidate.Index];
-                if (previous.Layer != record.Layer)
-                    throw new CadImportException($"Identical closed machining contours on layers '{previous.Layer}' and '{record.Layer}'; duplicate cutting is not allowed.");
-                duplicateIndex = candidate.Index;
-                result[duplicateIndex] = previous with
+                if (!buckets.TryGetValue((cx, cy), out var bucket)) continue;
+                foreach (var candidate in bucket)
                 {
-                    MergedCount = previous.MergedCount + record.MergedCount + 1,
-                    Types = previous.Types.Concat(record.Types).Distinct().Order(StringComparer.Ordinal).ToArray()
-                };
-                break;
+                    token.ThrowIfCancellationRequested();
+                    if (Math.Abs(bounds.MinX - candidate.Bounds.MinX) > tolerance ||
+                        Math.Abs(bounds.MinY - candidate.Bounds.MinY) > tolerance ||
+                        Math.Abs(bounds.MaxX - candidate.Bounds.MaxX) > tolerance ||
+                        Math.Abs(bounds.MaxY - candidate.Bounds.MaxY) > tolerance)
+                        continue;
+                    if (++comparisons > options.Limits.MaxTopologyCandidates)
+                        throw new CadImportException("Contour comparisons exceed the safe topology budget.");
+                    var previous = result[candidate.Index];
+                    var equivalent = (reduced is not null && candidate.Reduced is not null && reduced.EqualsTopologically(candidate.Reduced))
+                        || RingsMatchWithinTolerance(record.Polygon, previous.Polygon, tolerance);
+                    if (!equivalent) continue;
+                    if (previous.Layer != record.Layer)
+                        throw new CadImportException($"Identical closed machining contours on layers '{previous.Layer}' and '{record.Layer}'; duplicate cutting is not allowed.");
+                    duplicateIndex = candidate.Index;
+                    result[duplicateIndex] = previous with
+                    {
+                        MergedCount = previous.MergedCount + record.MergedCount + 1,
+                        Types = previous.Types.Concat(record.Types).Distinct().Order(StringComparer.Ordinal).ToArray()
+                    };
+                    break;
+                }
             }
             if (duplicateIndex >= 0) continue;
-            bucket.Add((result.Count, polygon));
+            var primaryCell = ((long)Math.Floor(bounds.MinX / cellSize), (long)Math.Floor(bounds.MinY / cellSize));
+            if (!buckets.TryGetValue(primaryCell, out var primaryBucket)) buckets[primaryCell] = primaryBucket = [];
+            primaryBucket.Add((result.Count, reduced, bounds));
             result.Add(record);
         }
         return result;
+    }
+
+    private static bool RingsMatchWithinTolerance(Polygon first, Polygon second, double tolerance)
+    {
+        if (Math.Abs(first.Area - second.Area) > tolerance * Math.Max(first.Length, second.Length) + 1e-12)
+            return false;
+        var a = first.ExteriorRing.Coordinates;
+        var b = second.ExteriorRing.Coordinates;
+        return AllVerticesAndMidpointsWithinDistance(a, b, tolerance) &&
+            AllVerticesAndMidpointsWithinDistance(b, a, tolerance);
+    }
+
+    private static bool AllVerticesAndMidpointsWithinDistance(Coordinate[] source, Coordinate[] target, double tolerance)
+    {
+        if (source.Length < 4 || target.Length < 4) return false;
+        var tolSq = tolerance * tolerance;
+        STRtree<int>? segmentTree = null;
+        if (target.Length > 33)
+        {
+            segmentTree = new STRtree<int>();
+            for (var seg = 0; seg < target.Length - 1; seg++)
+                segmentTree.Insert(new Envelope(target[seg], target[seg + 1]), seg);
+            segmentTree.Build();
+        }
+        for (var i = 0; i < source.Length - 1; i++)
+        {
+            var p = source[i];
+            if (!IsPointWithinRing(p.X, p.Y, target, segmentTree, tolerance, tolSq)) return false;
+            var q = source[i + 1];
+            if (!IsPointWithinRing((p.X + q.X) * 0.5, (p.Y + q.Y) * 0.5, target, segmentTree, tolerance, tolSq)) return false;
+        }
+        return true;
+    }
+
+    private static bool IsPointWithinRing(double px, double py, Coordinate[] ring, STRtree<int>? segmentTree, double tolerance, double tolSq)
+    {
+        if (segmentTree is not null)
+        {
+            foreach (var seg in segmentTree.Query(new Envelope(px - tolerance, px + tolerance, py - tolerance, py + tolerance)))
+                if (PointToSegmentDistanceSquared(px, py, ring[seg], ring[seg + 1]) <= tolSq) return true;
+            return false;
+        }
+        for (var seg = 0; seg < ring.Length - 1; seg++)
+            if (PointToSegmentDistanceSquared(px, py, ring[seg], ring[seg + 1]) <= tolSq) return true;
+        return false;
+    }
+
+    private static double PointToSegmentDistanceSquared(double px, double py, Coordinate a, Coordinate b)
+    {
+        var abx = b.X - a.X;
+        var aby = b.Y - a.Y;
+        var apx = px - a.X;
+        var apy = py - a.Y;
+        var lenSq = abx * abx + aby * aby;
+        if (lenSq <= 0) return apx * apx + apy * apy;
+        var t = Math.Clamp((apx * abx + apy * aby) / lenSq, 0, 1);
+        var dx = apx - abx * t;
+        var dy = apy - aby * t;
+        return dx * dx + dy * dy;
     }
 
     private void ValidateLineConflicts(CadLineRecord[] records, double minimumOverlap, CancellationToken token)
@@ -254,27 +327,19 @@ public sealed class CadGeometryExtractor
 
     private static int CountBranches(Geometry geometry, double tolerance, CancellationToken token)
     {
+        // UnaryUnionOp + SnapToSelf have already noded all intersections to exact
+        // shared endpoint coordinates. Count only topological LineString endpoints
+        // so closely spaced vertices near acute corners never merge into false branches.
         var degree = new Dictionary<(double X, double Y), int>();
-        var cells = new Dictionary<(long X, long Y), List<(double X, double Y)>>();
-        (double X, double Y) Canonical(Coordinate p)
-        {
-            var cell = ((long)Math.Floor(p.X / tolerance), (long)Math.Floor(p.Y / tolerance));
-            for (var x = -1; x <= 1; x++) for (var y = -1; y <= 1; y++)
-                if (cells.TryGetValue((cell.Item1 + x, cell.Item2 + y), out var values))
-                    foreach (var candidate in values)
-                        if (Math.Pow(candidate.X - p.X, 2) + Math.Pow(candidate.Y - p.Y, 2) <= tolerance * tolerance) return candidate;
-            if (!cells.TryGetValue(cell, out var bucket)) cells[cell] = bucket = [];
-            bucket.Add((p.X, p.Y)); return (p.X, p.Y);
-        }
         foreach (var line in Lines(geometry))
         {
-            token.ThrowIfCancellationRequested(); var coordinates = line.Coordinates;
-            for (var i = 1; i < coordinates.Length; i++)
-            {
-                var a = Canonical(coordinates[i - 1]); var b = Canonical(coordinates[i]);
-                if (a == b) continue;
-                degree[a] = degree.GetValueOrDefault(a) + 1; degree[b] = degree.GetValueOrDefault(b) + 1;
-            }
+            token.ThrowIfCancellationRequested();
+            var coordinates = line.Coordinates;
+            if (coordinates.Length < 2 || line.Length <= 0) continue;
+            var start = (coordinates[0].X, coordinates[0].Y);
+            var end = (coordinates[^1].X, coordinates[^1].Y);
+            degree[start] = degree.GetValueOrDefault(start) + 1;
+            degree[end] = degree.GetValueOrDefault(end) + 1;
         }
         return degree.Values.Count(d => d > 2);
     }
@@ -282,25 +347,50 @@ public sealed class CadGeometryExtractor
     private ImmutableArray<Contour> ClassifyContours(List<RingRecord> records, CancellationToken token)
     {
         var polygons = records.Select(r => r.Polygon).ToArray();
-        var probes = polygons.Select(p => p.InteriorPoint).ToArray();
-        var polygonTree = new STRtree<int>(); var probeTree = new STRtree<int>();
-        for (var i = 0; i < polygons.Length; i++) { polygonTree.Insert(polygons[i].EnvelopeInternal, i); probeTree.Insert(probes[i].EnvelopeInternal, i); }
-        polygonTree.Build(); probeTree.Build(); var result = ImmutableArray.CreateBuilder<Contour>(records.Count);
+        var prepared = polygons.Select(PreparedGeometryFactory.Prepare).ToArray();
+        var polygonTree = new STRtree<int>();
+        for (var i = 0; i < polygons.Length; i++) polygonTree.Insert(polygons[i].EnvelopeInternal, i);
+        polygonTree.Build();
+
+        // Determine each contour's immediate enclosing parent (full containment) so
+        // nested grandchildren (e.g. an island inside a single hole) are not counted
+        // as separate direct parts on a rectangular outline.
+        var parent = new int[records.Count];
+        var directChildren = new int[records.Count];
+        for (var i = 0; i < records.Count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var polygon = polygons[i];
+            var bestParent = -1;
+            var bestArea = double.PositiveInfinity;
+            foreach (var j in polygonTree.Query(polygon.EnvelopeInternal))
+            {
+                if (j == i) continue;
+                var candidateArea = polygons[j].Area;
+                if (candidateArea > polygon.Area * (1 + 1e-10) && candidateArea < bestArea && prepared[j].Covers(polygon))
+                {
+                    bestParent = j;
+                    bestArea = candidateArea;
+                }
+            }
+            parent[i] = bestParent;
+            if (bestParent >= 0) directChildren[bestParent]++;
+        }
+
+        var result = ImmutableArray.CreateBuilder<Contour>(records.Count);
         for (var i = 0; i < records.Count; i++)
         {
             token.ThrowIfCancellationRequested(); var polygon = polygons[i];
-            var nested = polygonTree.Query(polygon.EnvelopeInternal).Any(j => j != i && polygons[j].Area > polygon.Area * (1 + 1e-10) && polygons[j].Covers(polygon));
-            var contained = probeTree.Query(polygon.EnvelopeInternal).Where(j => j != i && polygon.Area > polygons[j].Area * (1 + 1e-10) && polygon.Covers(probes[j])).Take(2).Count();
+            var nested = parent[i] >= 0;
             var envelope = polygon.EnvelopeInternal; var rectangularity = polygon.Area / (envelope.Width * envelope.Height);
             var contour = new Contour($"C{i + 1:0000}", records[i].Layer, polygon,
-                !nested && contained >= 2 && rectangularity >= .95, records[i].Types);
+                !nested && directChildren[i] >= 2 && rectangularity >= .95, records[i].Types);
             // Recognize each independent standard sheet, including one-part and
             // empty sheets beside a board already found by the heuristic.
             if (!nested && !contour.IsOuterCandidate && MatchesDefaultSheetSize(contour.Bounds) && ToolpathPlanner.IsSheetRectangle(contour))
                 contour = new(contour.Id, contour.Layer, contour.Geometry, true, contour.SourceEntityTypes);
             result.Add(contour);
         }
-        var prepared = polygons.Select(PreparedGeometryFactory.Prepare).ToArray();
         for (var i = 0; i < records.Count; i++)
         {
             token.ThrowIfCancellationRequested();
