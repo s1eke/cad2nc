@@ -66,9 +66,11 @@ public sealed class ApplicationAuditFixesTests : IDisposable
         store.TouchRecent(PathFor("recent.cad2nc.json"));
         store.SavePreset("保留配置", validConfig);
         store.SavePreset("旧版配置", validConfig);
+        store.SavePreset("损坏配置", validConfig);
 
         var data = JsonNode.Parse(File.ReadAllText(SettingsPath))!.AsObject();
         data["presets"]![1]!["config"]!["machining"]!.AsObject().Remove("prioritizePartStability");
+        data["presets"]![2]!["config"]!["tool"]!["diameter"] = -5;
         File.WriteAllText(SettingsPath, data.ToJsonString());
 
         var reopened = new UserStore(SettingsDirectory);
@@ -79,7 +81,8 @@ public sealed class ApplicationAuditFixesTests : IDisposable
         Assert.Equal(PathFor("nc"), reopened.NcDirectory);
         Assert.Contains(PathFor("recent.cad2nc.json"), reopened.RecentTasks);
         Assert.Contains(reopened.Presets, p => p.Name == "保留配置");
-        Assert.DoesNotContain(reopened.Presets, p => p.Name == "旧版配置");
+        Assert.Contains(reopened.Presets, p => p.Name == "旧版配置" && p.Config.Machining.PrioritizePartStability);
+        Assert.DoesNotContain(reopened.Presets, p => p.Name == "损坏配置");
     }
 
     [Fact]
@@ -363,6 +366,18 @@ public sealed class ApplicationAuditFixesTests : IDisposable
         Assert.Empty(output.ToString());
 
         output.GetStringBuilder().Clear(); error.GetStringBuilder().Clear();
+        var exitConvertShortHelp = await CommandLine.RunAsync(["--convert", "-h", "--output", "b.nc"], output, error);
+        Assert.Equal(1, exitConvertShortHelp);
+        Assert.Contains("Missing or duplicate value: --convert", error.ToString());
+        Assert.Empty(output.ToString());
+
+        output.GetStringBuilder().Clear(); error.GetStringBuilder().Clear();
+        var exitNegativeOriginParsesValue = await CommandLine.RunAsync(
+            ["--convert", PathFor("missing-neg.dxf"), "--output", PathFor("neg.nc"), "--origin", "manual", "--origin-x", "-10.5", "--origin-y", "-20.25"], output, error);
+        Assert.Equal(1, exitNegativeOriginParsesValue);
+        Assert.DoesNotContain("Missing or duplicate value", error.ToString());
+
+        output.GetStringBuilder().Clear(); error.GetStringBuilder().Clear();
         var exitMissingManualCoords = await CommandLine.RunAsync(
             ["--convert", PathFor("does-not-exist.dxf"), "--output", PathFor("out.nc"), "--origin", "manual"], output, error);
         Assert.Equal(1, exitMissingManualCoords);
@@ -485,6 +500,78 @@ public sealed class ApplicationAuditFixesTests : IDisposable
 
         var plainRequest = FileOpenRequest.FromPaths([plainJson], allowTask: true);
         Assert.False(plainRequest.IsValid);
+    }
+
+    [Fact]
+    public async Task GenerateBatchAsyncMaintainsSessionStateConsistencyAndClearsStaleSingleNc()
+    {
+        var document = MultiBoardDocument();
+        using var session = new WorkbenchSession(new UserStore(SettingsDirectory), new FakeImporter(document));
+        await session.LoadCadAsync(document.SourcePath);
+
+        var batch = await session.GenerateBatchAsync();
+
+        Assert.True(batch.Succeeded);
+        Assert.Same(batch, session.BatchResult);
+        Assert.True(session.IsBatchMode);
+        Assert.Null(session.Plan);
+        Assert.Equal(GenerationOutcome.Succeeded, session.GenerationOutcome);
+        Assert.True(session.CanExport);
+        Assert.False(session.HasStalePlan);
+        Assert.Equal(2, session.SheetCandidates.Count);
+    }
+
+    [Fact]
+    public async Task CachedValidationErrorsAndNcCodeStayConsistentAcrossEdits()
+    {
+        var document = SingleBoardDocument();
+        using var session = new WorkbenchSession(new UserStore(SettingsDirectory), new FakeImporter(document));
+        await session.LoadCadAsync(document.SourcePath);
+
+        var errorsFirst = session.ValidationErrors;
+        var errorsSecond = session.ValidationErrors;
+        Assert.Same(errorsFirst, errorsSecond);
+        Assert.Empty(errorsFirst);
+
+        await session.GenerateAsync();
+        var ncFirst = session.NcCode;
+        var ncSecond = session.NcCode;
+        Assert.Same(ncFirst, ncSecond);
+        Assert.NotEmpty(ncFirst);
+
+        session.SetInputError("Diameter", "无效");
+        var errorsAfter = session.ValidationErrors;
+        Assert.NotSame(errorsFirst, errorsAfter);
+        Assert.True(errorsAfter.ContainsKey("Diameter"));
+        Assert.Empty(session.NcCode);
+    }
+
+    [Fact]
+    public void UndoHistoryBoundsDepthAndTracksStructuralDirtyState()
+    {
+        var history = new UndoHistory<string>(maxDepth: 3, StringComparer.Ordinal);
+        history.Reset("v0", saved: "v0");
+        Assert.False(history.IsDirty);
+        Assert.False(history.CanUndo);
+
+        Assert.False(history.Record("v0")); // identical snapshot is ignored
+        Assert.True(history.Record("v1"));
+        Assert.True(history.Record("v2"));
+        Assert.True(history.Record("v3"));
+        Assert.True(history.Record("v4"));
+        Assert.Equal(3, history.UndoCount);
+        Assert.True(history.IsDirty);
+
+        Assert.True(history.TryUndo("v4", out var restored));
+        Assert.Equal("v3", restored);
+        Assert.True(history.CanRedo);
+
+        history.MarkSaved("v3");
+        Assert.False(history.IsDirty);
+
+        Assert.True(history.TryRedo("v3", out var redone));
+        Assert.Equal("v4", redone);
+        Assert.True(history.IsDirty);
     }
 
     private sealed class DelegateImporter(Func<string, CancellationToken, Task<CadImportResult>> load) : ICadImporter
