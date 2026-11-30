@@ -43,7 +43,7 @@ public sealed class NcPlaybackController : ObservableObject
     public void Reset()
     { Pause(); SetPosition(0); }
 
-    /// <summary>Seek to a normalized progress; seeking retains the current paused/playing state.</summary>
+    /// <summary>Seek to a normalized progress; seeking retains the current paused/playing state unless seeking to the end of the program, which pauses playback.</summary>
     public void Seek(double progress)
     {
         if (!double.IsFinite(progress)) throw new ArgumentOutOfRangeException(nameof(progress));

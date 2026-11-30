@@ -37,22 +37,16 @@ public sealed record WorkbenchUiState(
         int diagnosticOccurrenceCount,
         DiagnosticSeverity? highestDiagnosticSeverity)
     {
+        ArgumentNullException.ThrowIfNull(session);
         var included = session.Contours.Count(contour => contour.IsIncluded);
         var errors = session.ValidationErrors.Count;
         var hasDiagnostics = diagnosticGroupCount > 0;
         var diagnosticText = DiagnosticText(diagnosticGroupCount, highestDiagnosticSeverity);
-        var resultRoute = session.IsNcDocument
+        var resultRoute = session.IsNcDocument && !session.IsBusy
             ? WorkbenchResultRoute.Code
             : session.GenerationOutcome == GenerationOutcome.Failed || highestDiagnosticSeverity is DiagnosticSeverity.Warning or DiagnosticSeverity.Error
                 ? WorkbenchResultRoute.Diagnostics
                 : WorkbenchResultRoute.Summary;
-
-        if (session.IsNcDocument)
-        {
-            return session.CanPlay
-                ? State(WorkbenchPhase.ExternalPlayable, "NC 可播放", "查看程序参数、源码或播放轨迹", "生成刀路", WorkbenchPrimaryCommand.None)
-                : State(WorkbenchPhase.ExternalTextOnly, "NC 仅文本", "查看程序源码与解析提示", "生成刀路", WorkbenchPrimaryCommand.None);
-        }
 
         if (session.IsBusy)
         {
@@ -62,14 +56,21 @@ public sealed record WorkbenchUiState(
                 : State(WorkbenchPhase.Loading, "正在读取文件…", "请稍候", "生成刀路", WorkbenchPrimaryCommand.None);
         }
 
+        if (session.IsNcDocument)
+        {
+            return session.CanPlay
+                ? State(WorkbenchPhase.ExternalPlayable, "NC 可播放", "查看程序参数、源码或播放轨迹", "生成刀路", WorkbenchPrimaryCommand.None)
+                : State(WorkbenchPhase.ExternalTextOnly, "NC 仅文本", "查看程序源码与解析提示", "生成刀路", WorkbenchPrimaryCommand.None);
+        }
+
         if (session.Document is null)
             return State(WorkbenchPhase.Empty, "等待文件", "打开或拖入 DWG、DXF、NC 文件", "生成刀路", WorkbenchPrimaryCommand.None);
 
         if (errors > 0)
-            return State(WorkbenchPhase.NeedsInput, $"{errors} 项参数有误", "修正参数后生成刀路", session.Plan is null ? "生成刀路" : "更新刀路", WorkbenchPrimaryCommand.None);
+            return State(WorkbenchPhase.NeedsInput, $"{errors} 项参数有误", "修正参数后生成刀路", session.Plan is null && !session.IsBatchMode ? "生成刀路" : "更新刀路", WorkbenchPrimaryCommand.None);
 
         if (included == 0)
-            return State(WorkbenchPhase.NeedsInput, "尚未选择轮廓", "勾选至少一个参与加工的轮廓", session.Plan is null ? "生成刀路" : "更新刀路", WorkbenchPrimaryCommand.None);
+            return State(WorkbenchPhase.NeedsInput, "尚未选择轮廓", "勾选至少一个参与加工的轮廓", session.Plan is null && !session.IsBatchMode ? "生成刀路" : "更新刀路", WorkbenchPrimaryCommand.None);
 
         if (session.GenerationOutcome == GenerationOutcome.Failed)
             return State(WorkbenchPhase.GenerationFailed, "生成失败", "查看诊断并修正相关轮廓或参数", "重新生成", WorkbenchPrimaryCommand.Generate);
@@ -86,7 +87,7 @@ public sealed record WorkbenchUiState(
         if (session.CanExport)
             return State(WorkbenchPhase.ReadyToSave, "刀路已就绪", "可预览、播放或保存 NC", "重新生成", WorkbenchPrimaryCommand.Export);
 
-        if (session.Plan is not null && highestDiagnosticSeverity == DiagnosticSeverity.Error)
+        if ((session.Plan is not null || session.IsBatchMode) && highestDiagnosticSeverity == DiagnosticSeverity.Error)
             return State(WorkbenchPhase.GenerationFailed, "结果不可保存", "查看诊断并修正问题", "重新生成", WorkbenchPrimaryCommand.Generate);
 
         return State(WorkbenchPhase.ReadyToGenerate, "加工设置就绪", "生成当前设置的刀路", "生成刀路", WorkbenchPrimaryCommand.Generate);

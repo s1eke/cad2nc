@@ -163,8 +163,12 @@ public sealed class SessionTests : IDisposable
         Assert.Empty(session.NcLines);
 
         session.UpdateConfig(session.Config with { Machining = session.Config.Machining with { CuttingFeed = 7_600 } });
-        Assert.Null(session.BatchResult);
+        Assert.NotNull(session.BatchResult);
+        Assert.True(session.HasStalePlan);
+        Assert.Null(session.SelectedBatchProgram);
         Assert.False(session.CanExport);
+        Assert.False(session.CanPlay);
+        Assert.False(session.CanCopy);
     }
 
     [Fact]
@@ -522,7 +526,8 @@ public sealed class SessionTests : IDisposable
     public void CorruptTaskAndFutureVersionAreRejected()
     {
         var path = Path.Combine(directory, "bad.cad2nc.json"); File.WriteAllText(path, "{bad json");
-        Assert.ThrowsAny<System.Text.Json.JsonException>(() => TaskStorage.Read(path));
+        var parseError = Assert.Throws<InvalidDataException>(() => TaskStorage.Read(path));
+        Assert.IsAssignableFrom<System.Text.Json.JsonException>(parseError.InnerException);
         File.WriteAllText(path, "{\"schemaVersion\":99}"); Assert.Throws<InvalidDataException>(() => TaskStorage.Read(path));
     }
 
@@ -625,7 +630,8 @@ public sealed class SessionTests : IDisposable
         using var session = Session(Document()); await session.LoadCadAsync("fixture.dxf"); await session.GenerateAsync();
         session.Playback.Play();
         var path = Path.Combine(directory, "broken.cad2nc.json"); File.WriteAllText(path, "{bad json");
-        await Assert.ThrowsAnyAsync<System.Text.Json.JsonException>(() => session.LoadTaskAsync(path));
+        var parseError = await Assert.ThrowsAsync<InvalidDataException>(() => session.LoadTaskAsync(path));
+        Assert.IsAssignableFrom<System.Text.Json.JsonException>(parseError.InnerException);
         Assert.True(session.CanExport); Assert.False(session.HasStalePlan);
         Assert.True(session.CanPlay); Assert.False(session.Playback.IsPlaying);
     }

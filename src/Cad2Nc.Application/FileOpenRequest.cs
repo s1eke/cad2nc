@@ -17,16 +17,20 @@ public sealed record FileOpenRequest(string? Path, FileOpenKind Kind = FileOpenK
 
     public static FileOpenRequest FromPaths(IReadOnlyList<string> paths, bool allowTask = false)
     {
+        ArgumentNullException.ThrowIfNull(paths);
         if (paths.Count == 0) return new(Path: null);
         if (paths.Count != 1) return new(null, Error: "一次只能打开一个文件，请只选择一份图纸、加工任务或 NC 程序。");
+        if (string.IsNullOrWhiteSpace(paths[0])) return new(null, Error: "无法读取文件路径，请重新选择文件。");
         try
         {
             var path = System.IO.Path.GetFullPath(paths[0]);
             var extension = System.IO.Path.GetExtension(path);
+            if (path.EndsWith(ParameterConfigurationStorage.Extension, StringComparison.OrdinalIgnoreCase))
+                return new(null, Error: "这是参数配置文件（.cad2nc.config.json），请在参数配置中导入，不能作为加工任务直接打开。");
             var isCad = extension.Equals(".dwg", StringComparison.OrdinalIgnoreCase) || extension.Equals(".dxf", StringComparison.OrdinalIgnoreCase);
-            var isTask = allowTask && extension.Equals(".json", StringComparison.OrdinalIgnoreCase);
+            var isTask = allowTask && path.EndsWith(SavePaths.TaskExtension, StringComparison.OrdinalIgnoreCase);
             var isNc = extension.Equals(".nc", StringComparison.OrdinalIgnoreCase);
-            if (!isCad && !isTask && !isNc) return new(null, Error: allowTask ? "请选择 DWG、DXF、NC 或加工任务 JSON 文件。" : "仅支持拖入 DWG、DXF 或 NC 文件。");
+            if (!isCad && !isTask && !isNc) return new(null, Error: allowTask ? "请选择 DWG、DXF、NC 或 .cad2nc.json 加工任务文件。" : "仅支持拖入 DWG、DXF 或 NC 文件。");
             if (!File.Exists(path)) return new(null, Error: "文件不存在、无法访问，或拖入的是文件夹。请重新选择文件。");
             return new(path, isTask ? FileOpenKind.Task : isNc ? FileOpenKind.Nc : FileOpenKind.Cad);
         }
@@ -50,6 +54,7 @@ public sealed class FileOpenGate
 
     public OpenRequestAdmission Admit(FileOpenRequest request)
     {
+        ArgumentNullException.ThrowIfNull(request);
         if (!request.IsValid || request.IsActivationOnly) throw new ArgumentException("A valid file request is required.", nameof(request));
         lock (sync)
         {

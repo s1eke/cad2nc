@@ -22,6 +22,7 @@ public static class ParameterConfigurationStorage
 
     public static ParameterPreset Read(string path)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
         if (new FileInfo(path).Length > MaximumBytes) throw new InvalidDataException("参数配置文件超过 256 KB 上限。");
         try
         {
@@ -35,7 +36,6 @@ public static class ParameterConfigurationStorage
             var root = Object(json.RootElement, "配置", "schemaVersion", "name", "tool", "machining", "machine", "originMode");
             var name = ValidateName(Text(root["name"], "配置名称"));
             var config = ReadCurrentConfigParts(root);
-            config.Validate();
             config.Validate();
             return new ParameterPreset(name, config);
         }
@@ -75,9 +75,15 @@ public static class ParameterConfigurationStorage
     public static string NormalizePath(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        RequireName(path);
+        var rawName = SavePaths.RawLeafSegment(path);
+        SavePaths.ValidateFileName(rawName, nameof(path));
         path = Path.GetFullPath(path);
-        if (path.EndsWith(Extension, StringComparison.OrdinalIgnoreCase)) return path;
+        RequireName(path);
+        if (path.EndsWith(Extension, StringComparison.OrdinalIgnoreCase))
+        {
+            RequireName(path[..^Extension.Length]);
+            return path;
+        }
         if (path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) path = path[..^5];
         if (path.EndsWith(".config", StringComparison.OrdinalIgnoreCase)) path = path[..^7];
         if (path.EndsWith(".cad2nc", StringComparison.OrdinalIgnoreCase)) path = path[..^7];
@@ -215,7 +221,9 @@ public static class ParameterConfigurationStorage
 
     private static void RequireName(string path)
     {
-        if (string.IsNullOrWhiteSpace(Path.GetFileName(path))) throw new ArgumentException("配置文件名不能为空。", nameof(path));
+        var fileName = Path.GetFileName(path);
+        if (string.IsNullOrWhiteSpace(fileName)) throw new ArgumentException("配置文件名不能为空。", nameof(path));
+        SavePaths.ValidateFileName(fileName, nameof(path));
     }
 
     private static Dictionary<string, JsonElement> Object(JsonElement element, string label, params string[] required)

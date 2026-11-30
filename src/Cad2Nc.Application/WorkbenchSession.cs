@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Cad2Nc.Core;
 using CommunityToolkit.Mvvm.ComponentModel;
 
@@ -32,12 +33,17 @@ public sealed class ContourRow : ObservableObject
 /// <summary>A UI-independent editing session. Only results for the current revision can be exported.</summary>
 public sealed partial class WorkbenchSession : ObservableObject, IDisposable
 {
+    private const int MaxUndoDepth = 100;
+    private static readonly JsonSerializerOptions StateFingerprintJsonOptions = new()
+    {
+        NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals
+    };
     private readonly ICadImporter importer;
     private readonly Func<PlanningRequest, CancellationToken, Task<ToolpathPlan>> planner;
     private readonly Func<string, CancellationToken, Task<NcDocument>> ncReader;
     private readonly Func<string, ConversionConfig, NcPlaybackProgram> generatedParser;
-    private readonly Stack<EditSnapshot> undo = new();
-    private readonly Stack<EditSnapshot> redo = new();
+    private readonly LinkedList<EditSnapshot> undo = new();
+    private readonly LinkedList<EditSnapshot> redo = new();
     private readonly Dictionary<string, string> inputErrors = new();
     private readonly Dictionary<string, double> rejectedNumbers = new();
     private readonly List<Diagnostic> taskDiagnostics = new();
@@ -56,7 +62,10 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
     private string? savedState;
     private string? nc;
     private BatchNcGenerationResult? batchResult;
+    private bool batchResultCurrent;
     private BatchNcProgram? selectedBatchProgram;
+    private CadDocument? sheetCandidatesDocument;
+    private IReadOnlyList<Contour> cachedSheetCandidates = Array.Empty<Contour>();
     private bool saving;
     private GenerationOutcome generationOutcome;
 
@@ -120,16 +129,29 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
     public bool IsDirty => Document is not null && StateFingerprint() != savedState;
     public bool HasStalePlan =>
         (Plan is not null && (Plan.Revision != revision || nc is null)) ||
-        (batchResult is not null && (batchResult.Programs.IsDefaultOrEmpty ||
+        (batchResult is not null && (!batchResultCurrent || batchResult.Programs.IsDefaultOrEmpty ||
             batchResult.Programs.Any(program => program.Plan.Revision != revision)));
     public bool CanGenerate => !IsBusy && Document is not null && Contours.Any(c => c.IsIncluded) && ValidationErrors.Count == 0;
     public bool CanSaveTask => !IsBusy && !saving && Document is not null && ValidationErrors.Count == 0;
     public bool CanPlay => !IsBusy && !HasStalePlan && (!IsBatchMode || selectedBatchProgram is not null) && Playback.CanPlay;
     public bool CanCopy => !IsBusy && (IsNcDocument || (CanExport && (!IsBatchMode || selectedBatchProgram is not null)));
     public bool CanExport => !IsBusy && Document is not null && !HasStalePlan && ValidationErrors.Count == 0
-        && ((Plan is not null && nc is not null) || (batchResult?.Succeeded == true))
+        && ((Plan is not null && nc is not null) || (batchResultCurrent && batchResult?.Succeeded == true))
         && Contours.Any(c => c.IsIncluded) && !Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error)
         && !Document.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error);
+    private IReadOnlyList<Contour> SheetCandidates
+    {
+        get
+        {
+            if (Document is null) return Array.Empty<Contour>();
+            if (!ReferenceEquals(sheetCandidatesDocument, Document))
+            {
+                cachedSheetCandidates = ToolpathPlanner.FindSheetCandidates(Document);
+                sheetCandidatesDocument = Document;
+            }
+            return cachedSheetCandidates;
+        }
+    }
     public IReadOnlyDictionary<string, string> ValidationErrors
     {
         get
@@ -137,7 +159,7 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
             var errors = new Dictionary<string, string>(Config.GetValidationErrors());
             if (Document is not null)
             {
-                var multipleSheets = ToolpathPlanner.FindSheetCandidates(Document).Count > 1;
+                var multipleSheets = SheetCandidates.Count > 1;
                 if (!multipleSheets && Config.OriginMode == OriginMode.Manual && (Workpiece.ManualOrigin is not { } point || !double.IsFinite(point.X) || !double.IsFinite(point.Y)))
                     errors[nameof(WorkpieceSetup.ManualOrigin)] = "请指定有限的 CAD 原点 X、Y 坐标";
                 if (Config.OriginMode == OriginMode.SheetLowerLeft && !multipleSheets)
@@ -154,12 +176,20 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
     public ViewState CurrentView
     {
         get => view;
-        set { var sanitized = value.Sanitize(); if (SetProperty(ref view, sanitized)) Store.LastView = view; }
+        set
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            ArgumentNullException.ThrowIfNull(value);
+            var sanitized = value.Sanitize();
+            if (SetProperty(ref view, sanitized)) Store.LastView = view;
+        }
     }
 
     public void UpdateConfig(ConversionConfig value)
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
         ArgumentNullException.ThrowIfNull(value);
+        ValidateFiniteDoubles(value);
         if (value == config) return;
         var changedOrigin = config.OriginMode != value.OriginMode;
         if (changedOrigin && config.OriginMode == OriginMode.Manual)
@@ -168,11 +198,15 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
     }
     public void UpdateWorkpiece(WorkpieceSetup value)
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
         ArgumentNullException.ThrowIfNull(value);
         if (value.ManualOrigin is { } origin && (!double.IsFinite(origin.X) || !double.IsFinite(origin.Y)))
             throw new ArgumentException("手动原点须为有限坐标", nameof(value));
-        if (value == workpiece) return;
+        var hadDraftErrors = inputErrors.ContainsKey("ManualOriginX") || inputErrors.ContainsKey("ManualOriginY")
+            || rejectedNumbers.ContainsKey("ManualOriginX") || rejectedNumbers.ContainsKey("ManualOriginY");
+        if (value == workpiece && !hadDraftErrors) return;
         var changedSheet = workpiece.SheetContourId != value.SheetContourId;
+        foreach (var key in new[] { "ManualOriginX", "ManualOriginY" }) { inputErrors.Remove(key); rejectedNumbers.Remove(key); }
         workpiece = value;
         if (changedSheet) ExcludeSheet();
         OnPropertyChanged(nameof(Workpiece)); CommitEdit();
@@ -180,6 +214,7 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
 
     public void UpdateManualOriginCoordinate(string field, double value)
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
         if (field is not ("ManualOriginX" or "ManualOriginY")) throw new ArgumentException("手动原点字段无效", nameof(field));
         if (!double.IsFinite(value)) { SetInputError(field, "请输入有限的 CAD 原点坐标", value); return; }
         rejectedNumbers[field] = value;
@@ -205,7 +240,7 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         if (Document is null || Config.OriginMode != OriginMode.SheetLowerLeft) return;
         if (workpiece.SheetContourId is null)
         {
-            var candidates = ToolpathPlanner.FindSheetCandidates(Document);
+            var candidates = SheetCandidates;
             if (candidates.Count == 1) { workpiece = workpiece with { SheetContourId = candidates[0].Id }; exclude = true; }
         }
         if (exclude) ExcludeSheet();
@@ -223,6 +258,8 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
 
     public void SetInputError(string field, string? error, double? rejectedValue = null)
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        ArgumentException.ThrowIfNullOrWhiteSpace(field);
         bool errorChanged;
         if (error is null) errorChanged = inputErrors.Remove(field);
         else { errorChanged = inputErrors.GetValueOrDefault(field) != error; inputErrors[field] = error; }
@@ -239,6 +276,8 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
     public void RestoreDefaults() => ApplyPreset(ConfigurationDefaults.ForProfile(Config.Machine.Profile));
     public void ApplyPreset(ConversionConfig value)
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        ArgumentNullException.ThrowIfNull(value);
         value.Validate(); inputErrors.Clear(); rejectedNumbers.Clear();
         var changedOrigin = config.OriginMode != value.OriginMode;
         config = value; Store.LastConfig = value;
@@ -249,9 +288,15 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         if (revision == previousRevision) { revision++; Invalidate("加工参数已应用，请重新生成刀路"); }
     }
     public void SetIncluded(IEnumerable<string> ids, bool included)
-    { Batch(ids, row => row.IsIncluded = included); }
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        ArgumentNullException.ThrowIfNull(ids);
+        Batch(ids, row => row.IsIncluded = included);
+    }
     public void SetCutSide(IEnumerable<string> ids, CutSide side)
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        ArgumentNullException.ThrowIfNull(ids);
         if (!Enum.IsDefined(side)) throw new ArgumentException("加工侧无效");
         Batch(ids, row => row.Side = side);
     }
@@ -265,13 +310,26 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
     }
     public void Undo()
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
         if (!CanUndo) return;
-        redo.Push(Capture()); Restore(undo.Pop());
+        PushSnapshot(redo, Capture()); Restore(PopSnapshot(undo));
     }
     public void Redo()
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
         if (!CanRedo) return;
-        undo.Push(Capture()); Restore(redo.Pop());
+        PushSnapshot(undo, Capture()); Restore(PopSnapshot(redo));
+    }
+    private static void PushSnapshot(LinkedList<EditSnapshot> stack, EditSnapshot snapshot)
+    {
+        stack.AddLast(snapshot);
+        while (stack.Count > MaxUndoDepth) stack.RemoveFirst();
+    }
+    private static EditSnapshot PopSnapshot(LinkedList<EditSnapshot> stack)
+    {
+        var item = stack.Last!.Value;
+        stack.RemoveLast();
+        return item;
     }
     private void Restore(EditSnapshot snapshot)
     {
@@ -295,7 +353,7 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         if (suppressEdits) return;
         var current = Capture();
         if (lastSnapshot is not null && SnapshotsEqual(lastSnapshot, current)) { NotifyAvailability(); return; }
-        if (lastSnapshot is not null) undo.Push(lastSnapshot);
+        if (lastSnapshot is not null) PushSnapshot(undo, lastSnapshot);
         redo.Clear(); lastSnapshot = current; revision++; Invalidate("设置已修改，刀路待更新");
     }
     private void Invalidate(string message)
@@ -307,7 +365,8 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         }
         var superseded = generationOutcome != global::Cad2Nc.Application.GenerationOutcome.Idle;
         ClearNc(); ResetDiagnostics();
-        if (Plan is not null) Diagnostics.Add(new("plan.stale", "画布显示上次生成的结果，请根据当前设置重新生成刀路。", DiagnosticSeverity.Information));
+        if (Plan is not null || batchResult is not null)
+            Diagnostics.Add(new("plan.stale", "画布显示上次生成的结果，请根据当前设置重新生成刀路。", DiagnosticSeverity.Information));
         if (superseded) GenerationOutcome = global::Cad2Nc.Application.GenerationOutcome.Superseded;
         Status = message; OnPropertyChanged(nameof(NcLines)); OnPropertyChanged(nameof(Revision)); NotifyAvailability();
     }
@@ -315,29 +374,35 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
     private void ClearNc()
     {
         generationId++;
-        nc = null; batchResult = null; selectedBatchProgram = null; NcLines = Array.Empty<string>(); PlaybackError = null; Playback.Clear();
+        nc = null; batchResultCurrent = false; selectedBatchProgram = null; NcLines = Array.Empty<string>(); PlaybackError = null; Playback.Clear();
         OnPropertyChanged(nameof(PlaybackError));
-        OnPropertyChanged(nameof(NcCode)); OnPropertyChanged(nameof(NcLines)); OnPropertyChanged(nameof(BatchResult)); OnPropertyChanged(nameof(IsBatchMode));
+        OnPropertyChanged(nameof(NcCode)); OnPropertyChanged(nameof(NcLines));
         OnPropertyChanged(nameof(SelectedBatchProgram)); OnPropertyChanged(nameof(SelectedBatchSheetId));
     }
 
     public Task LoadCadAsync(string path) => ImportAsync(path, false, null);
     public Task LoadTaskAsync(string taskPath, string? relocatedSource = null) => ImportAsync(taskPath, true, relocatedSource);
 
-    private (CancellationToken Token, long Serial) BeginFileOpen(string message)
+    private (CancellationTokenSource Cts, CancellationToken Token, long Serial) BeginFileOpen(string message)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         var supersedesGeneration = !loadingFile && generationOutcome == global::Cad2Nc.Application.GenerationOutcome.Running;
-        operation?.Cancel(); operation?.Dispose();
-        operation = new(); var token = operation.Token; var serial = ++operationId;
+        var cts = new CancellationTokenSource();
+        var previous = operation;
+        operation = cts;
+        previous?.Cancel();
+        var token = cts.Token; var serial = ++operationId;
         if (supersedesGeneration) GenerationOutcome = global::Cad2Nc.Application.GenerationOutcome.Superseded;
         loadingFile = true; Playback.Pause(); IsBusy = true; Status = message;
-        return (token, serial);
+        return (cts, token, serial);
     }
 
     private void ReplaceDocument()
     {
-        revision++; Document = null; NcDocument = null; Plan = null; workpiece = new(); ClearNc();
+        revision++; Document = null; NcDocument = null; Plan = null; batchResult = null; batchResultCurrent = false;
+        sheetCandidatesDocument = null; cachedSheetCandidates = Array.Empty<Contour>();
+        workpiece = new(); ClearNc();
+        OnPropertyChanged(nameof(BatchResult)); OnPropertyChanged(nameof(IsBatchMode));
         GenerationOutcome = global::Cad2Nc.Application.GenerationOutcome.Idle;
         TaskPath = null; savedState = null; undo.Clear(); redo.Clear(); lastSnapshot = null; inputErrors.Clear(); rejectedNumbers.Clear(); taskDiagnostics.Clear();
         ClearRows(); Diagnostics.Clear();
@@ -345,7 +410,8 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
 
     private async Task ImportAsync(string path, bool isTask, string? relocatedSource)
     {
-        var (token, serial) = BeginFileOpen(isTask ? "正在打开加工任务…" : "正在读取 CAD 并识别闭合轮廓…");
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        var (cts, token, serial) = BeginFileOpen(isTask ? "正在打开加工任务…" : "正在读取 CAD 并识别闭合轮廓…");
         try
         {
             TaskFile? task = null;
@@ -396,12 +462,18 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
             if (serial != operationId) return;
             Status = $"打开失败，保留原有内容：{e.Message}"; throw;
         }
-        finally { if (serial == operationId) { loadingFile = false; IsBusy = false; } }
+        finally
+        {
+            if (serial == operationId) { loadingFile = false; IsBusy = false; }
+            if (ReferenceEquals(operation, cts)) operation = null;
+            cts.Dispose();
+        }
     }
 
     public async Task LoadNcAsync(string path)
     {
-        var (token, serial) = BeginFileOpen("正在读取并解析 NC 程序…");
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        var (cts, token, serial) = BeginFileOpen("正在读取并解析 NC 程序…");
         try
         {
             var document = await ncReader(path, token);
@@ -422,17 +494,27 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
             if (serial != operationId) return;
             Status = $"NC 文件打开失败，保留原有内容：{e.Message}"; throw;
         }
-        finally { if (serial == operationId) { loadingFile = false; IsBusy = false; } }
+        finally
+        {
+            if (serial == operationId) { loadingFile = false; IsBusy = false; }
+            if (ReferenceEquals(operation, cts)) operation = null;
+            cts.Dispose();
+        }
     }
 
     public async Task GenerateAsync()
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
         if (!CanGenerate) throw new InvalidOperationException("请先导入图纸、选择轮廓并修正参数");
-        operation?.Dispose(); operation = new(); var token = operation.Token; var serial = ++operationId; loadingFile = false;
+        var cts = new CancellationTokenSource();
+        var previous = operation;
+        operation = cts;
+        previous?.Cancel();
+        var token = cts.Token; var serial = ++operationId; loadingFile = false;
         var document = Document!;
         var selection = Selection();
         var request = new PlanningRequest(document, Config, selection, revision, Workpiece);
-        var multiBoard = ToolpathPlanner.FindSheetCandidates(document).Count > 1;
+        var multiBoard = SheetCandidates.Count > 1;
         ClearNc(); GenerationOutcome = global::Cad2Nc.Application.GenerationOutcome.Running;
         IsBusy = true; Status = "正在计算成品边与刀心路线…"; ResetDiagnostics();
         OnPropertyChanged(nameof(NcLines));
@@ -457,10 +539,18 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
                     return;
                 }
                 if (!batch.Succeeded)
-                    throw new ToolpathGenerationException(string.Join("；", batch.Diagnostics
-                        .Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.Message)),
-                        batch.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToImmutableArray());
+                {
+                    var batchErrors = batch.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToImmutableArray();
+                    var message = batchErrors.IsEmpty
+                        ? "所有母板均未包含可加工的选中轮廓，请至少在一个母板内选择轮廓"
+                        : string.Join("；", batchErrors.Select(d => d.Message).Where(m => !string.IsNullOrWhiteSpace(m)));
+                    if (string.IsNullOrWhiteSpace(message)) message = "多母板刀路生成失败，请检查母板与轮廓选择";
+                    if (batchErrors.IsEmpty)
+                        batchErrors = [new Diagnostic("batch.no_programs", message, DiagnosticSeverity.Error, RelatedField: "Contours")];
+                    throw new ToolpathGenerationException(message, batchErrors);
+                }
                 batchResult = batch;
+                batchResultCurrent = true;
                 Plan = null;
                 Diagnostics.Clear();
                 foreach (var diagnostic in Document!.Diagnostics.Concat(batch.Diagnostics).Concat(taskDiagnostics).Distinct()) Diagnostics.Add(diagnostic);
@@ -503,10 +593,12 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
                 }
                 return;
             }
+            batchResult = null; batchResultCurrent = false;
             Plan = result; nc = output.code; NcLines = output.code.Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
             PlaybackError = null;
             Playback.Load(output.playback);
             OnPropertyChanged(nameof(PlaybackError));
+            OnPropertyChanged(nameof(BatchResult)); OnPropertyChanged(nameof(IsBatchMode));
             Diagnostics.Clear();
             foreach (var diagnostic in Document!.Diagnostics.Concat(result.Diagnostics).Concat(taskDiagnostics).Distinct()) Diagnostics.Add(diagnostic);
             GenerationOutcome = global::Cad2Nc.Application.GenerationOutcome.Succeeded;
@@ -518,7 +610,8 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
             if (serial == operationId)
             {
                 ClearNc(); ResetDiagnostics();
-                if (Plan is not null) Diagnostics.Add(new("plan.stale", "画布显示上次生成的结果，请根据当前设置重新生成刀路。", DiagnosticSeverity.Information));
+                if (Plan is not null || batchResult is not null)
+                    Diagnostics.Add(new("plan.stale", "画布显示上次生成的结果，请根据当前设置重新生成刀路。", DiagnosticSeverity.Information));
                 GenerationOutcome = global::Cad2Nc.Application.GenerationOutcome.Canceled;
                 Status = "已取消生成，当前结果不可导出";
                 OnPropertyChanged(nameof(NcLines)); OnPropertyChanged(nameof(Revision)); NotifyAvailability();
@@ -526,18 +619,31 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         }
         catch (Exception e)
         {
-            if (serial != operationId) return;
+            if (serial != operationId || request.Revision != revision || Document?.SourceHash != request.Document.SourceHash)
+            {
+                if (serial == operationId)
+                {
+                    GenerationOutcome = global::Cad2Nc.Application.GenerationOutcome.Superseded;
+                    Status = "设置已变化，计算结果已丢弃，请重新生成";
+                }
+                return;
+            }
             ClearNc(); GenerationOutcome = global::Cad2Nc.Application.GenerationOutcome.Failed; Status = "生成失败，请检查诊断";
             if (e is ToolpathGenerationException { Diagnostics.IsEmpty: false } failure)
                 foreach (var diagnostic in failure.Diagnostics) Diagnostics.Add(diagnostic);
             else Diagnostics.Add(new("plan.failed", e.Message, DiagnosticSeverity.Error));
             OnPropertyChanged(nameof(NcLines)); NotifyAvailability(); throw;
         }
-        finally { if (serial == operationId) IsBusy = false; }
+        finally
+        {
+            if (serial == operationId) IsBusy = false;
+            if (ReferenceEquals(operation, cts)) operation = null;
+            cts.Dispose();
+        }
     }
     public void Cancel()
     {
-        if (!IsBusy || operation is null) return;
+        if (disposed || !IsBusy || operation is null) return;
         operation.Cancel();
         if (!loadingFile) { revision++; ClearNc(); }
         Status = "正在取消，等待当前处理阶段结束…";
@@ -545,14 +651,22 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
     }
     public async Task SaveTaskAsync(string path)
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
         if (saving) throw new InvalidOperationException("任务正在保存，请稍候");
         if (Document is null || IsBusy) throw new InvalidOperationException("当前没有可保存的任务");
         if (ValidationErrors.Count > 0) throw new InvalidOperationException("请先修正参数再保存任务");
-        var document = Document; var settings = Config; var setup = Workpiece; var selection = Selection(); var savedView = view; var fingerprint = StateFingerprint();
+        var document = Document;
+        var settings = Config;
+        var setup = Workpiece;
+        var effectiveSettings = SheetCandidates.Count > 1 && settings.OriginMode == OriginMode.Manual && setup.ManualOrigin is null
+            ? settings with { OriginMode = OriginMode.SheetLowerLeft }
+            : settings;
+        var selection = Selection(); var savedView = view; var fingerprint = StateFingerprint();
         saving = true; NotifyAvailability();
         try
         {
-            await Task.Run(() => TaskStorage.Save(path, document, settings, selection, savedView, setup));
+            await Task.Run(() => TaskStorage.Save(path, document, effectiveSettings, selection, savedView, setup));
             if (ReferenceEquals(Document, document))
             {
                 TaskPath = Path.GetFullPath(path);
@@ -564,44 +678,76 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         }
         finally { saving = false; NotifyAvailability(); }
     }
-    public Task ExportNcAsync(string path)
+    public async Task ExportNcAsync(string path)
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
         if (!CanExport) throw new InvalidOperationException("当前刀路尚未生成、已过期或存在需要修正的错误");
-        var request = new PlanningRequest(Document!, Config, Selection(), revision, Workpiece);
-        if (Plan!.Fingerprint != request.Fingerprint || Plan.Revision != revision) throw new InvalidOperationException("参数版本已变化，请重新生成");
-        // The final eligibility check and atomic write occur together on the owning UI thread.
-        NcGenerator.Write(path, Plan);
-        Status = $"已导出 {Path.GetFileName(path)}";
-        return Task.CompletedTask;
+        if (IsBatchMode || Plan is null)
+            throw new InvalidOperationException("当前为多母板批量结果，请使用批量导出 NC");
+        var document = Document!;
+        var plan = Plan;
+        var expectedRevision = revision;
+        var request = new PlanningRequest(document, Config, Selection(), expectedRevision, Workpiece);
+        if (plan.Fingerprint != request.Fingerprint || plan.Revision != expectedRevision)
+            throw new InvalidOperationException("参数版本已变化，请重新生成");
+        await Task.Run(() => NcGenerator.Write(path, plan));
+        if (ReferenceEquals(Document, document) && revision == expectedRevision)
+            Status = $"已导出 {Path.GetFileName(path)}";
     }
 
     /// <summary>Generates one independently validated NC program for each detected motherboard.</summary>
     public async Task<BatchNcGenerationResult> GenerateBatchAsync(CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
         if (Document is null || IsBusy) throw new InvalidOperationException("请先导入图纸并等待当前操作完成");
         if (ValidationErrors.Count > 0) throw new InvalidOperationException("请先修正参数再批量生成 NC");
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var previous = operation;
+        operation = cts;
+        previous?.Cancel();
+        var token = cts.Token;
+        var serial = ++operationId;
+        loadingFile = false;
+        IsBusy = true;
         var document = Document; var settings = Config with { OriginMode = OriginMode.SheetLowerLeft }; var selection = Selection(); var expectedRevision = revision;
-        var result = await Task.Run(() => BatchNcGenerator.Generate(document, settings, selection,
-            Path.GetFileNameWithoutExtension(document.SourcePath), expectedRevision, cancellationToken), cancellationToken);
-        if (!ReferenceEquals(document, Document) || expectedRevision != revision)
-            throw new OperationCanceledException("图纸或参数已变化，批量结果已丢弃");
-        return result;
+        try
+        {
+            var result = await Task.Run(() => BatchNcGenerator.Generate(document, settings, selection,
+                Path.GetFileNameWithoutExtension(document.SourcePath), expectedRevision, token), token);
+            token.ThrowIfCancellationRequested();
+            if (serial != operationId || !ReferenceEquals(document, Document) || expectedRevision != revision)
+                throw new OperationCanceledException("图纸或参数已变化，批量结果已丢弃");
+            return result;
+        }
+        finally
+        {
+            if (serial == operationId) IsBusy = false;
+            if (ReferenceEquals(operation, cts)) operation = null;
+            cts.Dispose();
+        }
     }
 
     /// <summary>Writes all validated motherboard programs into a directory.</summary>
     public async Task<ImmutableArray<string>> ExportBatchNcAsync(string directory, CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         var result = IsBatchMode && CanExport && batchResult is not null
             ? batchResult
             : await GenerateBatchAsync(cancellationToken);
-        var paths = BatchNcGenerator.Write(directory, result);
-        Status = $"已导出 {paths.Length} 个 NC 文件";
+        var document = Document;
+        var expectedRevision = revision;
+        var paths = await Task.Run(() => BatchNcGenerator.Write(directory, result), cancellationToken);
+        if (ReferenceEquals(Document, document) && revision == expectedRevision)
+            Status = $"已导出 {paths.Length} 个 NC 文件";
         return paths;
     }
 
     /// <summary>Selects one generated motherboard program for NC preview and playback.</summary>
     public void SelectBatchProgram(string? sheetContourId)
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
         if (!IsBatchMode || batchResult is null)
         {
             if (sheetContourId is not null) throw new InvalidOperationException("当前没有可选的多母板结果");
@@ -611,6 +757,7 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         BatchNcProgram? selected = null;
         if (sheetContourId is not null)
         {
+            if (HasStalePlan) throw new InvalidOperationException("多母板结果已过期，请重新生成刀路");
             selected = batchResult.Programs.FirstOrDefault(program =>
                 string.Equals(program.SheetContourId, sheetContourId, StringComparison.Ordinal));
             if (selected is null) throw new ArgumentException($"未找到母板 {sheetContourId} 的 NC 程序", nameof(sheetContourId));
@@ -630,6 +777,26 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         OnPropertyChanged(nameof(NcLines)); OnPropertyChanged(nameof(NcCode)); OnPropertyChanged(nameof(PlaybackError));
         NotifyAvailability();
     }
+    private static void ValidateFiniteDoubles(ConversionConfig value)
+    {
+        if (value.Tool is null || value.Machining is null || value.Machine is null)
+            throw new ArgumentException("配置对象不完整", nameof(value));
+        if (!double.IsFinite(value.Tool.Diameter) ||
+            !double.IsFinite(value.Machining.CuttingFeed) ||
+            !double.IsFinite(value.Machining.CuttingDepth) ||
+            !double.IsFinite(value.Machining.EdgeAllowance) ||
+            !double.IsFinite(value.Machining.SafeZ) ||
+            !double.IsFinite(value.Machining.PlungeFeed) ||
+            !double.IsFinite(value.Machining.MaxStepDown) ||
+            !double.IsFinite(value.Machining.LeaveSkin) ||
+            !double.IsFinite(value.Machining.BoardThickness) ||
+            !double.IsFinite(value.Machining.RampLength) ||
+            !double.IsFinite(value.Machining.RampFeed) ||
+            !double.IsFinite(value.Machine.ParkX) ||
+            !double.IsFinite(value.Machine.ParkY) ||
+            !double.IsFinite(value.Machine.ParkZ))
+            throw new ArgumentException("配置参数须为有限数值", nameof(value));
+    }
     private ImmutableDictionary<string, ContourSelection> Selection() =>
         Contours.ToImmutableDictionary(c => c.Id, c => new ContourSelection(c.IsIncluded, c.Side));
     private EditSnapshot Capture() => new(config, workpiece, Selection(), inputErrors.ToImmutableDictionary(), rejectedNumbers.ToImmutableDictionary());
@@ -638,12 +805,12 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         && a.RejectedNumbers.Count == b.RejectedNumbers.Count && a.RejectedNumbers.All(p => b.RejectedNumbers.TryGetValue(p.Key, out var other) && p.Value.Equals(other));
     private string StateFingerprint() => JsonSerializer.Serialize(new
     {
-        Config, Workpiece, Selection = Selection().OrderBy(p => p.Key),
-        InputErrors = inputErrors.OrderBy(p => p.Key),
+        Config, Workpiece, Selection = Selection().OrderBy(p => p.Key, StringComparer.Ordinal),
+        InputErrors = inputErrors.OrderBy(p => p.Key, StringComparer.Ordinal),
         // This is only an in-memory dirty-state comparison; task/config persistence never receives raw input.
         // Format as strings so a NumberBox's NaN/Infinity sentinel cannot break JSON serialization.
-        RejectedNumbers = rejectedNumbers.OrderBy(p => p.Key).Select(p => new { p.Key, Value = p.Value.ToString("R", System.Globalization.CultureInfo.InvariantCulture) })
-    });
+        RejectedNumbers = rejectedNumbers.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => new { p.Key, Value = p.Value.ToString("R", System.Globalization.CultureInfo.InvariantCulture) })
+    }, StateFingerprintJsonOptions);
     private void ResetDiagnostics()
     { Diagnostics.Clear(); if (Document is not null) foreach (var diagnostic in Document.Diagnostics) Diagnostics.Add(diagnostic); foreach (var diagnostic in taskDiagnostics) Diagnostics.Add(diagnostic); }
     private void ClearRows()
@@ -658,7 +825,16 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         NotifyAvailability();
     }
     public void Dispose()
-    { if (disposed) return; disposed = true; ++operationId; operation?.Cancel(); operation?.Dispose(); Playback.Clear(); ClearRows(); }
+    {
+        if (disposed) return;
+        disposed = true;
+        ++operationId;
+        var active = operation;
+        operation = null;
+        active?.Cancel();
+        Playback.Clear();
+        ClearRows();
+    }
     private sealed record EditSnapshot(ConversionConfig Config, WorkpieceSetup Workpiece, ImmutableDictionary<string, ContourSelection> Selection,
         ImmutableDictionary<string, string> InputErrors, ImmutableDictionary<string, double> RejectedNumbers);
 }

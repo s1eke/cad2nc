@@ -69,41 +69,41 @@ public static class TaskStorage
 
     public static TaskFile Read(string path)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
         if (new FileInfo(path).Length > 4 * 1024 * 1024) throw new InvalidDataException("任务文件超过 4 MB 上限");
-        using var json = JsonDocument.Parse(File.ReadAllText(path, Encoding.UTF8));
-        var properties = Object(json.RootElement, "任务");
-        if (!properties.TryGetValue("schemaVersion", out var schemaElement))
-            throw new InvalidDataException("任务缺少必填字段：schemaVersion");
-        var version = Integer(schemaElement, "格式版本");
-        if (version != SchemaVersion) throw new InvalidDataException("不支持此任务版本，请使用匹配的 CAD2NC 版本");
-        var allowed = new[] { "schemaVersion", "sourcePath", "sourceHash", "config", "contours", "view", "workpiece" };
-        ValidateKnownProperties(properties, allowed, "任务");
-        foreach (var field in new[] { "schemaVersion", "sourcePath", "sourceHash", "config", "contours", "view" })
-            if (!properties.ContainsKey(field)) throw new InvalidDataException($"任务缺少必填字段：{field}");
-        if (!properties.ContainsKey("workpiece")) throw new InvalidDataException("任务缺少必填字段：workpiece");
+        try
+        {
+            using var json = JsonDocument.Parse(File.ReadAllText(path, Encoding.UTF8));
+            var properties = Object(json.RootElement, "任务");
+            if (!properties.TryGetValue("schemaVersion", out var schemaElement))
+                throw new InvalidDataException("任务缺少必填字段：schemaVersion");
+            var version = Integer(schemaElement, "格式版本");
+            if (version != SchemaVersion) throw new InvalidDataException("不支持此任务版本，请使用匹配的 CAD2NC 版本");
+            var allowed = new[] { "schemaVersion", "sourcePath", "sourceHash", "config", "contours", "view", "workpiece" };
+            ValidateKnownProperties(properties, allowed, "任务");
+            foreach (var field in allowed)
+                if (!properties.ContainsKey(field)) throw new InvalidDataException($"任务缺少必填字段：{field}");
 
-        // Version three is a closed format.  System.Text.Json intentionally ignores
-        // unknown nested members, so validate the view and contour records before
-        // accepting the deserialized model.  Doing this before deserialization also
-        // ensures malformed duplicate members consistently surface as data errors.
-        ReadCompleteView(properties["view"]);
-        ReadCompleteContours(properties["contours"]);
-        var configElement = properties["config"];
-        var config = ParameterConfigurationStorage.ReadCompleteConfig(configElement);
-        var file = json.RootElement.Deserialize<TaskFile>(JsonOptions)
-            ?? throw new InvalidDataException("任务文件为空");
-        if (string.IsNullOrWhiteSpace(file.SourcePath) || string.IsNullOrWhiteSpace(file.SourceHash) || file.Contours.IsDefault || file.Contours.Length > 2500 || file.Config is null || file.View is null)
-            throw new InvalidDataException("任务文件内容不完整");
-        var workpiece = ReadCompleteWorkpiece(properties["workpiece"]);
-        file = file with { Config = config, Workpiece = workpiece };
-        if (file.Config.OriginMode == OriginMode.Manual && file.Workpiece.ManualOrigin is null)
-            throw new InvalidDataException("手动原点模式必须完整指定 X、Y 坐标");
-        file.Config.Validate();
-        if (file.Workpiece.ManualOrigin is { } origin && (!double.IsFinite(origin.X) || !double.IsFinite(origin.Y)))
-            throw new InvalidDataException("任务手动原点须为有限坐标");
-        if (file.Contours.Any(c => c is null || string.IsNullOrEmpty(c.Id) || string.IsNullOrEmpty(c.Fingerprint) || !Enum.IsDefined(c.Side)) || file.Contours.Select(c => c.Id).Distinct().Count() != file.Contours.Length)
-            throw new InvalidDataException("任务轮廓记录无效");
-        return file with { View = file.View.Sanitize() };
+            var sourcePath = Text(properties["sourcePath"], "任务 sourcePath");
+            var sourceHash = Text(properties["sourceHash"], "任务 sourceHash");
+            if (string.IsNullOrWhiteSpace(sourcePath) || string.IsNullOrWhiteSpace(sourceHash))
+                throw new InvalidDataException("任务文件内容不完整");
+
+            // Version three is a closed format. System.Text.Json intentionally ignores
+            // unknown nested members, so validate and construct every nested object
+            // directly once without duplicate deserialization or duplicate validation.
+            var view = ReadCompleteView(properties["view"]);
+            var contours = ReadCompleteContours(properties["contours"]);
+            var workpiece = ReadCompleteWorkpiece(properties["workpiece"]);
+            var config = ParameterConfigurationStorage.ReadCompleteConfig(properties["config"]);
+            if (config.OriginMode == OriginMode.Manual && workpiece.ManualOrigin is null)
+                throw new InvalidDataException("手动原点模式必须完整指定 X、Y 坐标");
+            return new TaskFile(version, sourcePath, sourceHash, config, contours, view.Sanitize(), workpiece);
+        }
+        catch (Exception error) when (error is JsonException or ArgumentException or FormatException or OverflowException)
+        {
+            throw new InvalidDataException("任务文件无效：" + error.Message, error);
+        }
     }
 
     private static Dictionary<string, JsonElement> Object(JsonElement element, string label)
@@ -125,40 +125,59 @@ public static class TaskStorage
     private static int Integer(JsonElement element, string label) => element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out var value)
         ? value : throw new InvalidDataException($"{label}须为整数");
 
-    private static void ReadCompleteView(JsonElement element)
+    private static ViewState ReadCompleteView(JsonElement element)
     {
         var properties = Object(element, "任务视图");
         ValidateKnownProperties(properties, V3ViewFields, "任务视图");
         foreach (var field in V3ViewFields)
             if (!properties.ContainsKey(field)) throw new InvalidDataException($"任务视图缺少必填字段：{field}");
 
-        foreach (var field in new[] { "centerX", "centerY", "scale", "leftWidth", "rightWidth", "resultHeightRatio" })
-            FiniteNumber(properties[field], $"任务视图 {field}");
-        foreach (var field in new[] { "hasViewport", "showSource", "showFinished", "showToolpaths", "showRapid", "showDirections", "leftPanelOpen", "rightPanelOpen", "inspectionPanelOpen" })
-            Boolean(properties[field], $"任务视图 {field}");
-        Text(properties["activeInspector"], "任务视图 activeInspector");
-        Text(properties["theme"], "任务视图 theme");
+        return new ViewState
+        {
+            CenterX = FiniteNumber(properties["centerX"], "任务视图 centerX"),
+            CenterY = FiniteNumber(properties["centerY"], "任务视图 centerY"),
+            Scale = FiniteNumber(properties["scale"], "任务视图 scale"),
+            HasViewport = Boolean(properties["hasViewport"], "任务视图 hasViewport"),
+            ShowSource = Boolean(properties["showSource"], "任务视图 showSource"),
+            ShowFinished = Boolean(properties["showFinished"], "任务视图 showFinished"),
+            ShowToolpaths = Boolean(properties["showToolpaths"], "任务视图 showToolpaths"),
+            ShowRapid = Boolean(properties["showRapid"], "任务视图 showRapid"),
+            ShowDirections = Boolean(properties["showDirections"], "任务视图 showDirections"),
+            LeftPanelOpen = Boolean(properties["leftPanelOpen"], "任务视图 leftPanelOpen"),
+            RightPanelOpen = Boolean(properties["rightPanelOpen"], "任务视图 rightPanelOpen"),
+            InspectionPanelOpen = Boolean(properties["inspectionPanelOpen"], "任务视图 inspectionPanelOpen"),
+            LeftWidth = FiniteNumber(properties["leftWidth"], "任务视图 leftWidth"),
+            RightWidth = FiniteNumber(properties["rightWidth"], "任务视图 rightWidth"),
+            ResultHeightRatio = FiniteNumber(properties["resultHeightRatio"], "任务视图 resultHeightRatio"),
+            ActiveInspector = Text(properties["activeInspector"], "任务视图 activeInspector"),
+            Theme = Text(properties["theme"], "任务视图 theme")
+        };
     }
 
-    private static void ReadCompleteContours(JsonElement element)
+    private static ImmutableArray<SavedContour> ReadCompleteContours(JsonElement element)
     {
         if (element.ValueKind != JsonValueKind.Array) throw new InvalidDataException("任务轮廓须为数组");
-        var count = 0;
+        var contours = ImmutableArray.CreateBuilder<SavedContour>();
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in element.EnumerateArray())
         {
-            if (++count > 2500) throw new InvalidDataException("任务轮廓数量超过 2500 条上限");
+            if (contours.Count >= 2500) throw new InvalidDataException("任务轮廓数量超过 2500 条上限");
             var properties = Object(item, "任务轮廓");
             ValidateKnownProperties(properties, V3ContourFields, "任务轮廓");
             foreach (var field in V3ContourFields)
                 if (!properties.ContainsKey(field)) throw new InvalidDataException($"任务轮廓缺少必填字段：{field}");
             var id = Text(properties["id"], "任务轮廓 id");
             var fingerprint = Text(properties["fingerprint"], "任务轮廓 fingerprint");
-            if (id.Length == 0 || fingerprint.Length == 0) throw new InvalidDataException("任务轮廓记录无效");
-            Boolean(properties["included"], "任务轮廓 included");
-            var side = Text(properties["side"], "任务轮廓 side");
-            if (!Enum.GetNames<CutSide>().Contains(side, StringComparer.OrdinalIgnoreCase))
+            if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(fingerprint) || !seenIds.Add(id))
+                throw new InvalidDataException("任务轮廓记录无效");
+            var included = Boolean(properties["included"], "任务轮廓 included");
+            var sideText = Text(properties["side"], "任务轮廓 side");
+            if (!Enum.GetNames<CutSide>().Contains(sideText, StringComparer.OrdinalIgnoreCase) ||
+                !Enum.TryParse<CutSide>(sideText, true, out var side))
                 throw new InvalidDataException("任务轮廓 side 无效");
+            contours.Add(new SavedContour(id, fingerprint, included, side));
         }
+        return contours.ToImmutable();
     }
 
     private static string Text(JsonElement element, string label) => element.ValueKind == JsonValueKind.String
@@ -181,23 +200,72 @@ public static class TaskStorage
             throw new InvalidDataException("工件原点设置缺少字段或包含未知字段");
         if (sheetContourId.ValueKind is not (JsonValueKind.Null or JsonValueKind.String))
             throw new InvalidDataException("母板轮廓编号须为文字或 null");
+        Point2? manualOrigin = null;
         if (manual.ValueKind != JsonValueKind.Null)
         {
             if (manual.ValueKind != JsonValueKind.Object) throw new InvalidDataException("手动原点须为完整坐标");
-            var coordinates = manual.EnumerateObject().ToArray();
-            if (coordinates.Length != 2 || coordinates.Count(p => p.Name.Equals("x", StringComparison.OrdinalIgnoreCase)) != 1 || coordinates.Count(p => p.Name.Equals("y", StringComparison.OrdinalIgnoreCase)) != 1 ||
-                coordinates.Any(p => p.Value.ValueKind != JsonValueKind.Number || !p.Value.TryGetDouble(out var number) || !double.IsFinite(number)))
+            var coordinates = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+            foreach (var property in manual.EnumerateObject())
+                if (!coordinates.TryAdd(property.Name, property.Value))
+                    throw new InvalidDataException("手动原点必须完整指定有限的 X、Y");
+            if (coordinates.Count != 2 ||
+                !coordinates.TryGetValue("x", out var xElement) ||
+                !coordinates.TryGetValue("y", out var yElement))
                 throw new InvalidDataException("手动原点必须完整指定有限的 X、Y");
+            manualOrigin = new Point2(
+                FiniteNumber(xElement, "手动原点 X"),
+                FiniteNumber(yElement, "手动原点 Y"));
         }
-        return element.Deserialize<WorkpieceSetup>(JsonOptions) ?? throw new InvalidDataException("工件原点设置为空");
+        return new WorkpieceSetup
+        {
+            SheetContourId = sheetContourId.ValueKind == JsonValueKind.Null ? null : sheetContourId.GetString(),
+            ManualOrigin = manualOrigin
+        };
     }
 
-    public static string ResolveSource(string taskPath, TaskFile task) =>
-        Path.GetFullPath(task.SourcePath, Path.GetDirectoryName(Path.GetFullPath(taskPath))!);
+    public static string ResolveSource(string taskPath, TaskFile task)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(taskPath);
+        ArgumentNullException.ThrowIfNull(task);
+        if (string.IsNullOrWhiteSpace(task.SourcePath))
+            throw new InvalidDataException("任务缺少有效的图纸路径");
+        if (IsUncOrDevicePath(task.SourcePath))
+            throw new InvalidDataException("不支持从远程 UNC 共享或设备路径自动打开图纸");
+        var fullTaskPath = Path.GetFullPath(taskPath);
+        var taskDirectory = Path.GetDirectoryName(fullTaskPath);
+        if (string.IsNullOrEmpty(taskDirectory))
+            throw new ArgumentException("任务路径须包含有效目录与文件名。", nameof(taskPath));
+        string resolved;
+        try
+        {
+            resolved = Path.GetFullPath(task.SourcePath, taskDirectory);
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new InvalidDataException("任务引用的图纸路径无效：" + error.Message, error);
+        }
+        if (IsUncOrDevicePath(resolved))
+            throw new InvalidDataException("不支持从远程 UNC 共享或设备路径自动打开图纸");
+        var extension = Path.GetExtension(resolved);
+        if (!extension.Equals(".dwg", StringComparison.OrdinalIgnoreCase) &&
+            !extension.Equals(".dxf", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("任务引用的图纸须为 DWG 或 DXF 文件");
+        return resolved;
+    }
+
+    private static bool IsUncOrDevicePath(string path) =>
+        path.StartsWith(@"\\", StringComparison.Ordinal) ||
+        path.StartsWith("//", StringComparison.Ordinal) ||
+        (Uri.TryCreate(path, UriKind.Absolute, out var uri) && uri.IsUnc);
 
     public static void Save(string path, CadDocument document, ConversionConfig config,
         ImmutableDictionary<string, ContourSelection> selection, ViewState view, WorkpieceSetup? workpiece = null)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(selection);
+        ArgumentNullException.ThrowIfNull(view);
         config.Validate();
         if (config.OriginMode == OriginMode.Manual && workpiece?.ManualOrigin is null)
             throw new ArgumentException("手动原点模式必须完整指定 X、Y 坐标", nameof(workpiece));
@@ -205,12 +273,23 @@ public static class TaskStorage
             throw new ArgumentException("手动原点须为有限坐标", nameof(workpiece));
         if (!path.EndsWith(".cad2nc.json", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("任务文件须使用 .cad2nc.json 扩展名");
-        if (Path.GetFullPath(path).Equals(Path.GetFullPath(document.SourcePath), StringComparison.OrdinalIgnoreCase))
+        var fullPath = Path.GetFullPath(path);
+        var taskDirectory = Path.GetDirectoryName(fullPath);
+        if (string.IsNullOrEmpty(taskDirectory))
+            throw new ArgumentException("任务路径须包含有效目录与文件名。", nameof(path));
+        if (fullPath.Equals(Path.GetFullPath(document.SourcePath), StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("任务文件不能覆盖源 CAD");
-        var relative = Path.GetRelativePath(Path.GetDirectoryName(Path.GetFullPath(path))!, document.SourcePath);
+        var relative = Path.GetRelativePath(taskDirectory, document.SourcePath);
+        var contours = ImmutableArray.CreateBuilder<SavedContour>(document.Contours.Length);
+        foreach (var contour in document.Contours)
+        {
+            if (!selection.TryGetValue(contour.Id, out var choice))
+                throw new ArgumentException($"缺少轮廓 {contour.Id} 的加工选择", nameof(selection));
+            contours.Add(new SavedContour(contour.Id, contour.Fingerprint, choice.Included, choice.Side));
+        }
         var file = new TaskFile(SchemaVersion, relative, document.SourceHash, config,
-            document.Contours.Select(c => new SavedContour(c.Id, c.Fingerprint, selection[c.Id].Included, selection[c.Id].Side)).ToImmutableArray(), view.Sanitize(), workpiece ?? new());
-        AtomicFile.WriteText(path, JsonSerializer.Serialize(file, JsonOptions), new UTF8Encoding(false));
+            contours.MoveToImmutable(), view.Sanitize(), workpiece ?? new());
+        AtomicFile.WriteText(fullPath, JsonSerializer.Serialize(file, JsonOptions), new UTF8Encoding(false));
     }
 }
 
@@ -266,7 +345,7 @@ public sealed class UserStore
                         LastConfig = parsedConfig;
                     }
                     catch (Exception e) when (e is JsonException or ArgumentException or InvalidDataException)
-                    { LoadWarning = "上次使用的参数无效，已恢复默认参数；其他有效配置和最近记录已保留。"; }
+                    { LoadWarning ??= "上次使用的参数无效，已恢复默认参数；其他有效配置和最近记录已保留。"; }
                 }
                 if (TryGetSetting(root, "startupConfig", out var startupElement))
                 {
@@ -289,7 +368,8 @@ public sealed class UserStore
                             if (preset is not null && TryGetSetting(item, "config", out var presetConfig))
                                 preset = preset with { Config = ParameterConfigurationStorage.ReadCompleteConfig(presetConfig) };
                         }
-                        catch (JsonException) { LoadWarning ??= "部分已保存配置无效，其他有效配置和最近记录已保留。"; continue; }
+                        catch (Exception e) when (e is JsonException or ArgumentException or InvalidDataException)
+                        { LoadWarning ??= "部分已保存配置无效，其他有效配置和最近记录已保留。"; continue; }
                         if (preset is null || string.IsNullOrWhiteSpace(preset.Name) || preset.Name.Trim().Length > 80 || preset.Config is null || preset.Config.GetValidationErrors().Count != 0)
                         { LoadWarning ??= "部分已保存配置无效，其他有效配置和最近记录已保留。"; continue; }
                         validPresets.Add(preset);
@@ -310,12 +390,13 @@ public sealed class UserStore
                 return;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or ArgumentException or NullReferenceException or InvalidDataException)
-            { LoadWarning = "上次设置无法读取，已恢复默认参数；原设置文件保留。"; LastConfig = new(); StartupConfig = ConfigurationDefaults.Lnc(); LastView = new(); NcReviewWidth = 480; presets.Clear(); presets.Add(DefaultPreset); RecentTasks.Clear(); return; }
+            { LoadWarning = "上次设置无法读取，已恢复默认参数；原设置文件保留。"; LastConfig = new(); StartupConfig = ConfigurationDefaults.Lnc(); LastView = new(); NcReviewWidth = 480; Theme = "Default"; TaskDirectoryOverride = null; NcDirectoryOverride = null; presets.Clear(); presets.Add(DefaultPreset); RecentTasks.Clear(); return; }
         }
     }
 
     public void TouchRecent(string path)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
         path = Path.GetFullPath(path);
         var existing = RecentTasks.FirstOrDefault(p => p.Equals(path, StringComparison.OrdinalIgnoreCase));
         if (existing is not null) RecentTasks.Remove(existing);
@@ -374,8 +455,9 @@ public sealed class UserStore
 
     private void SaveSettings(string? taskDirectory, string? ncDirectory, IReadOnlyCollection<ParameterPreset>? candidatePresets = null, ConversionConfig? startupConfig = null)
     {
-        var config = LastConfig.GetValidationErrors().Count == 0 ? LastConfig : new ConversionConfig();
-        var data = new SettingsData(1, config, LastView.Sanitize(), Theme,
+        var config = LastConfig is not null && LastConfig.GetValidationErrors().Count == 0 ? LastConfig : ConfigurationDefaults.Lnc();
+        var view = (LastView ?? new ViewState()).Sanitize();
+        var data = new SettingsData(1, config, view, Theme,
             (candidatePresets ?? presets.Where(p => !p.IsBuiltIn).ToArray()).ToArray(), RecentTasks.ToArray(), taskDirectory, ncDirectory, NcReviewWidth, startupConfig ?? StartupConfig);
         AtomicFile.WriteText(SettingsPath, JsonSerializer.Serialize(data, TaskStorage.JsonOptions), new UTF8Encoding(false));
     }
@@ -406,7 +488,7 @@ public sealed class UserStore
         try { return SavePaths.NormalizeDirectory(path); }
         catch (Exception error) when (error is ArgumentException or NotSupportedException or IOException)
         {
-            LoadWarning = "上次保存目录无效，已恢复默认目录。";
+            LoadWarning ??= "上次保存目录无效，已恢复默认目录。";
             return null;
         }
     }

@@ -24,6 +24,7 @@ public sealed record InspectionItem(string Id, string Title, string Summary, str
             "Contours" or "CutSide" => "review.selection",
             "ToolNumber" or "LengthOffset" or "ToolType" or "Diameter" or "SpindleSpeed" or "SpindleDirection" or "CuttingFeed" or "PlungeFeed" or "CutDirection" or "EdgeAllowance" => "review.tool",
             "CuttingDepth" or "SafeZ" or "LeaveSkin" or "MaxStepDown" or "BoardThickness" or "ZReference" or "EntryMode" or "LayeredCutting" or "PrioritizePartStability" or "RampLength" or "RampFeed" => "review.depth",
+            "ParkX" or "ParkY" or "ParkZ" or "ToolChange" or "Profile" or "UseProgramEnvelope" or "ParkAtEnd" or "EmitM17" => "review.controller",
             _ => "review.origin"
         };
 
@@ -51,7 +52,32 @@ public sealed partial class WorkbenchSession
         get
         {
             var items = new List<InspectionItem>();
-            var ready = Document is not null && Plan is not null && !HasStalePlan && nc is not null && !IsBusy && !Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error);
+            if (NcDocument is { } ncDoc)
+            {
+                Automatic("auto.nc_document", "外部 NC 程序", $"{FileName} · {ncDoc.Lines.Count} 行（只读查看）",
+                    "当前以只读模式查看外部 NC 程序，不会修改原文件，也不会将程序参数覆盖软件加工配置。",
+                    InspectionStatus.Passed, InspectionScope.Document);
+                if (PlaybackError is { } ncPlaybackError)
+                    Automatic("auto.playback", "刀路播放", "当前加工程序无法播放预览", ncPlaybackError,
+                        InspectionStatus.Information, InspectionScope.Document);
+                else if (ncDoc.Program is { } program)
+                    Automatic("auto.playback", "刀路播放",
+                        $"已解析 {program.Motions.Length} 个运动块 · 预计移动 {program.DurationSeconds / 60:0.##} min",
+                        "二维轨迹预览仅展示编程坐标，不包含机床偏置、实际刀具或夹具状态。",
+                        InspectionStatus.Passed, InspectionScope.Document);
+                for (var noticeIndex = 0; noticeIndex < ncDoc.Notices.Count; noticeIndex++)
+                {
+                    var notice = ncDoc.Notices[noticeIndex];
+                    var summary = notice.LineIndex is { } line ? $"第 {line + 1} 行：{notice.Message}" : notice.Message;
+                    Automatic($"nc.notice.{noticeIndex + 1}", "NC 解析提示", summary,
+                        "该提示来自外部 NC 只读解析器，请结合程序原文核对。",
+                        InspectionStatus.Information, InspectionScope.Document);
+                }
+                return items;
+            }
+
+            var ready = Document is not null && !HasStalePlan && !IsBusy && !Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error)
+                && ((Plan is not null && nc is not null) || (batchResultCurrent && batchResult?.Succeeded == true));
             var selected = Contours.Where(c => c.IsIncluded).ToArray();
             var config = Config;
             var lncProfile = config.Machine.Profile == MachineProfile.LncRouter;
@@ -63,7 +89,19 @@ public sealed partial class WorkbenchSession
                 : "毫米、XY 平面、绝对坐标、每分钟进给、G54、G40、G43 H。";
             var errors = ValidationErrors;
             var drawingBounds = Contours.Count == 0 ? default : new Bounds2(Contours.Min(c => c.Contour.Bounds.MinX), Contours.Min(c => c.Contour.Bounds.MinY), Contours.Max(c => c.Contour.Bounds.MaxX), Contours.Max(c => c.Contour.Bounds.MaxY));
-            var depthResult = errors.Count == 0 ? $"板面 Z {config.SurfaceZ:0.###} mm，切入 {config.SurfaceZ - config.Machining.CuttingDepth:0.###} mm，共 {NcGenerator.DepthPasses(config).Count} 遍。" : "参数修正后显示加工遍数。";
+            string depthResult;
+            if (errors.Count == 0)
+            {
+                try
+                {
+                    depthResult = $"板面 Z {config.SurfaceZ:0.###} mm，切入 {config.SurfaceZ - config.Machining.CuttingDepth:0.###} mm，共 {NcGenerator.DepthPasses(config).Count} 遍。";
+                }
+                catch (ArgumentException ex)
+                {
+                    depthResult = ex.Message;
+                }
+            }
+            else depthResult = "参数修正后显示加工遍数。";
             Automatic("auto.document", "图纸读取", Document is null ? "先打开要加工的图纸" : $"已识别 {Contours.Count} 个闭合轮廓",
                 "软件根据图纸中的闭合边线识别轮廓。图纸内容是否完整仍需对照原图核对。",
                 Document is null ? InspectionStatus.Pending : InspectionStatus.Passed, InspectionScope.Document);
@@ -97,7 +135,31 @@ public sealed partial class WorkbenchSession
             Manual("review.depth", "加工深度与安全高度", Document is null ? "加工深度决定最终 Z 位置；留皮厚度决定是否分两遍加工；安全高度用于抬刀和空移" : $"{depthResult}\n最终深度 Z {config.Machining.CuttingDepth:0.###} mm · 留皮 {config.Machining.LeaveSkin:0.###} mm · 安全高度 Z {config.Machining.SafeZ:0.###} mm",
                 $"当前 Z 零点：{(config.Machining.ZReference == ZReference.WorkpieceBottom ? "板底／垫板上表面" : "板材上表面")}；板厚 {config.Machining.BoardThickness:0.###} mm。最终 Z 是工件坐标，切入量为板面 Z 减去最终 Z；板底为零时 Z−0.10 表示切穿后再下切 0.10 mm。\n安全 Z 必须高于板面，当前高出板面 {config.Machining.SafeZ - config.SurfaceZ:0.###} mm。停车 Z 启用时不得低于安全 Z。软件没有读取压板、夹具或机床行程。\n{(config.Machining.LeaveSkin > 0 ? $"先完成所有路线的留皮层，再完成最终层；留皮层位于 Z {config.SurfaceZ - config.Machining.BoardThickness + config.Machining.LeaveSkin:0.###}。" : "当前不留皮；是否分层由「分层加工」决定。")} {(config.Machining.EntryMode == EntryMode.Ramp ? $"沿已补偿轮廓按 {config.Machining.RampLength:0.###} mm 路程斜下刀，到本层深度后完整再走一圈。" : "当前采用垂直下刀。")}",
                 InspectionScope.Generation, "CuttingDepth");
-            var origin = ready ? $"G54 对应 CAD ({Plan!.Origin.X:0.###}, {Plan.Origin.Y:0.###}) mm\n刀心范围 {Plan.Bounds.Width:0.###} × {Plan.Bounds.Height:0.###} mm" : "生成刀路后显示工件原点和加工范围";
+            string origin;
+            if (!ready)
+            {
+                origin = "生成刀路后显示工件原点和加工范围";
+            }
+            else if (batchResult is { Succeeded: true } batch && batchResultCurrent)
+            {
+                if (selectedBatchProgram is { } selectedProgram)
+                {
+                    origin = $"多母板 · 母板 {selectedProgram.SheetContourId} G54 对应 CAD ({selectedProgram.Plan.Origin.X:0.###}, {selectedProgram.Plan.Origin.Y:0.###}) mm\n刀心范围 {selectedProgram.Plan.Bounds.Width:0.###} × {selectedProgram.Plan.Bounds.Height:0.###} mm";
+                }
+                else
+                {
+                    var overallBounds = new Bounds2(
+                        batch.Programs.Min(p => p.Plan.Origin.X + p.Plan.Bounds.MinX),
+                        batch.Programs.Min(p => p.Plan.Origin.Y + p.Plan.Bounds.MinY),
+                        batch.Programs.Max(p => p.Plan.Origin.X + p.Plan.Bounds.MaxX),
+                        batch.Programs.Max(p => p.Plan.Origin.Y + p.Plan.Bounds.MaxY));
+                    origin = $"多母板 · {batch.Programs.Length} 个独立母板 G54 原点\n整体刀心范围 {overallBounds.Width:0.###} × {overallBounds.Height:0.###} mm";
+                }
+            }
+            else
+            {
+                origin = $"G54 对应 CAD ({Plan!.Origin.X:0.###}, {Plan.Origin.Y:0.###}) mm\n刀心范围 {Plan.Bounds.Width:0.###} × {Plan.Bounds.Height:0.###} mm";
+            }
             Manual("review.origin", "原点与刀路", origin,
                 "当前原点方式：" + (config.OriginMode switch { OriginMode.SheetLowerLeft => "指定母板左下角；加工选择变化不移动此原点。", OriginMode.Manual => "手动指定图纸中对应机床 X0/Y0 的坐标。", _ => "按所选刀心路线包围框左下角设置原点。" }) + "对照画布 G54 标记核对原点与刀路范围。补偿产生的负 X/Y 会保留，不能用刀心最小值代替母板角点。" + compensationDescription + "\n\n现场核对机床 G54、刀具、H 刀长表与装夹位置。二维播放只显示编程坐标，不包含真实偏置、夹具碰撞、行程或加减速。",
                 InspectionScope.Generation, "Contours", selected.Select(c => c.Id).ToImmutableArray());
@@ -190,7 +252,7 @@ public sealed partial class WorkbenchSession
         "CuttingDepth" => "加工深度", "SafeZ" => "安全高度", "PlungeFeed" => "下刀进给", "LeaveSkin" => "留皮厚度", "MaxStepDown" => "单层下切", "EdgeAllowance" => "封边吃料",
         "BoardThickness" => "板厚", "ZReference" => "Z 零点基准", "EntryMode" => "下刀方式", "LayeredCutting" => "分层切割", "PrioritizePartStability" => "优先保持零件稳定",
         "RampLength" => "斜坡长度", "RampFeed" => "斜下刀进给", "OriginMode" => "XY 原点方式", "SheetContourId" => "母板",
-        "ManualOrigin" => "手动原点", "ParkX" => "停车 X", "ParkY" => "停车 Y", "ParkZ" => "停车 Z", "ToolChange" => "刀具调用方式", "Profile" => "机床配置",
+        "ManualOrigin" => "手动原点", "ManualOriginX" => "手动原点 X", "ManualOriginY" => "手动原点 Y", "ParkX" => "停车 X", "ParkY" => "停车 Y", "ParkZ" => "停车 Z", "ToolChange" => "刀具调用方式", "Profile" => "机床配置",
         _ => "加工参数"
     };
 }
