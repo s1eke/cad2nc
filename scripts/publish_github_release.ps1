@@ -24,11 +24,28 @@ Assert-ReleaseCommit
 $query = '.[] | select(.tag_name == "' + $Tag + '") | {isDraft: .draft, url: .html_url}'
 $existing = & gh api "repos/$Repository/releases" --paginate --jq $query
 if ($LASTEXITCODE -ne 0) { throw 'Reading existing releases failed.' }
-if (-not [string]::IsNullOrWhiteSpace(($existing | Out-String))) {
-    $state = $existing | ConvertFrom-Json
-    if (-not $state.isDraft) {
-        Write-Host "Release already published; keeping existing downloads: $($state.url)"
+$states = @(
+    foreach ($entry in @($existing)) {
+        if ($null -eq $entry) { continue }
+        foreach ($line in ([string]$entry -split '\r?\n')) {
+            $trimmed = $line.Trim()
+            if ([string]::IsNullOrWhiteSpace($trimmed)) { continue }
+            $parsed = $trimmed | ConvertFrom-Json
+            foreach ($item in @($parsed)) {
+                if ($null -ne $item) { $item }
+            }
+        }
+    }
+)
+if ($states.Count -gt 0) {
+    $published = @($states | Where-Object { -not $_.isDraft })
+    if ($published.Count -gt 0) {
+        Write-Host "Release already published; keeping existing downloads: $($published[0].url)"
         return
+    }
+    if ($states.Count -gt 1) {
+        $urls = @($states | ForEach-Object { $_.url }) -join ', '
+        throw "Multiple draft releases exist for $Tag ($urls); remove duplicate drafts before publishing."
     }
 }
 else {

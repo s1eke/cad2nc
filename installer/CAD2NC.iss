@@ -253,11 +253,14 @@ begin
     WizardForm.WelcomeLabel1.Caption := '此版本已经安装'
   else
     WizardForm.WelcomeLabel1.Caption := OperationName + ' CAD2NC';
-  WizardForm.WelcomeLabel2.Caption := VersionSummary + #13#10#13#10;
-  if InstallMode = imInstall then
-    WizardForm.WelcomeLabel2.Caption := WizardForm.WelcomeLabel2.Caption +
+  if InstallMode = imDowngrade then begin
+    WizardForm.WelcomeLabel2.Caption := VersionSummary;
+    WizardForm.NextButton.Enabled := False;
+  end else if InstallMode = imInstall then
+    WizardForm.WelcomeLabel2.Caption := VersionSummary + #13#10#13#10 +
       '安装完成后，从桌面图标或开始菜单打开程序。所需组件已包含，无需联网。'
-  else if InstallMode <> imDowngrade then begin
+  else begin
+    WizardForm.WelcomeLabel2.Caption := VersionSummary + #13#10#13#10;
     if InstallMode = imReinstall then
       WizardForm.WelcomeLabel2.Caption := WizardForm.WelcomeLabel2.Caption +
         '如果程序无法正常使用，可重新安装此版本，补齐程序文件。' + #13#10#13#10
@@ -267,6 +270,12 @@ begin
     WizardForm.WelcomeLabel2.Caption := WizardForm.WelcomeLabel2.Caption +
       DataPreservationText + #13#10#13#10 + '继续前，请保存任务并关闭 CAD2NC。';
   end;
+end;
+
+procedure CancelButtonClick(CurPageID: Integer; var Cancel, Confirm: Boolean);
+begin
+  if InstallMode = imDowngrade then
+    Confirm := False;
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -305,6 +314,10 @@ var
   ActionCaption: String;
 begin
   WizardForm.Caption := OperationName + ' CAD2NC';
+  if InstallMode = imDowngrade then begin
+    WizardForm.NextButton.Enabled := False;
+    Exit;
+  end;
   if CurPageID = wpLicense then begin
     WizardForm.PageDescriptionLabel.Caption := '请阅读以下软件许可协议。';
     WizardForm.LicenseLabel1.Caption := '同意协议后即可继续。';

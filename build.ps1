@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+﻿#Requires -Version 7.0
 [CmdletBinding()]
 param(
     [string]$Configuration = 'Release',
@@ -39,6 +39,12 @@ $output = [System.IO.Path]::GetFullPath($OutputDirectory, $projectRoot)
 $workspacePrefix = [System.IO.Path]::GetFullPath($projectRoot).TrimEnd('\') + '\'
 if (-not $output.StartsWith($workspacePrefix, [System.StringComparison]::OrdinalIgnoreCase)) { throw 'Output directory must remain inside this workspace.' }
 $stage = Join-Path $projectRoot ('build/publish-' + [Guid]::NewGuid().ToString('N'))
+$smokeNc = $null
+$smokeJson = $null
+$installerStage = $null
+$backup = $null
+$sourceStage = $null
+$outputReplaced = $false
 function Assert-NativeSuccess([string]$operation) { if ($LASTEXITCODE -ne 0) { throw "$operation failed (exit $LASTEXITCODE)." } }
 Push-Location $projectRoot
 try {
@@ -70,16 +76,32 @@ try {
     if (-not (Test-Path -LiteralPath $curatedLicenses)) { throw 'Missing release license texts: LICENSES/v2' }
     Copy-Item -Path (Join-Path $curatedLicenses '*') -Destination $licenseDirectory -Recurse
     Copy-Item -LiteralPath (Join-Path $projectRoot 'installer/InnoSetup-LICENSE.txt') -Destination $licenseDirectory
-    $packageRoot = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $env:USERPROFILE '.nuget/packages' }
     $assets = Get-Content -LiteralPath (Join-Path $projectRoot 'src/Cad2Nc.App/obj/project.assets.json') -Raw | ConvertFrom-Json
+    $packageFolders = @()
+    if ($env:NUGET_PACKAGES) { $packageFolders += $env:NUGET_PACKAGES }
+    if ($assets.PSObject.Properties.Name -contains 'packageFolders' -and $null -ne $assets.packageFolders) {
+        foreach ($folder in $assets.packageFolders.PSObject.Properties.Name) {
+            if ($packageFolders -notcontains $folder) { $packageFolders += $folder }
+        }
+    }
+    $defaultPackageRoot = Join-Path $env:USERPROFILE '.nuget/packages'
+    if ($packageFolders -notcontains $defaultPackageRoot) { $packageFolders += $defaultPackageRoot }
     foreach ($library in $assets.libraries.PSObject.Properties) {
         if ($library.Value.type -ne 'package') { continue }
         $package = $library.Name.Replace('/', '-')
-        $packagePath = Join-Path $packageRoot $library.Value.path
-        if (Test-Path -LiteralPath $packagePath) {
-            foreach ($license in @(Get-ChildItem -LiteralPath $packagePath -File | Where-Object Name -Match '(?i)license|copying|notice|eula')) {
-                Copy-Item -LiteralPath $license.FullName -Destination (Join-Path $licenseDirectory ($package + '-' + $license.Name))
+        $packagePath = $null
+        foreach ($folder in $packageFolders) {
+            $candidate = Join-Path $folder $library.Value.path
+            if (Test-Path -LiteralPath $candidate -PathType Container) {
+                $packagePath = $candidate
+                break
             }
+        }
+        if (-not $packagePath) {
+            throw "Required restored NuGet package directory is missing for license copying: $($library.Name) (expected $($library.Value.path) under: $($packageFolders -join '; '))"
+        }
+        foreach ($license in @(Get-ChildItem -LiteralPath $packagePath -File | Where-Object Name -Match '(?i)license|copying|notice|eula')) {
+            Copy-Item -LiteralPath $license.FullName -Destination (Join-Path $licenseDirectory ($package + '-' + $license.Name))
         }
     }
     $forbidden = @(Get-ChildItem -LiteralPath $stage -Recurse -File | Where-Object {
@@ -139,6 +161,7 @@ try {
     }
     if (-not ([System.IO.Path]::GetFullPath($stage).StartsWith($workspacePrefix, [System.StringComparison]::OrdinalIgnoreCase))) { throw 'Publish staging directory must remain inside this workspace.' }
     Move-Item -LiteralPath $stage -Destination $output
+    $outputReplaced = $true
     $installerName = "CAD2NC-Setup-$appVersion-x64.exe"
     $installerOutput = Join-Path (Split-Path -Parent $output) $installerName
     Move-Item -LiteralPath (Join-Path $installerStage $installerName) -Destination $installerOutput -Force
@@ -168,4 +191,17 @@ try {
     if ($PortableZip) { Write-Host "Portable archive: $archive" }
     Write-Host "Corresponding source: $sourceArchive"
 }
-finally { Pop-Location }
+finally {
+    if ($backup -and -not $outputReplaced -and (Test-Path -LiteralPath $backup) -and -not (Test-Path -LiteralPath $output)) {
+        Move-Item -LiteralPath $backup -Destination $output
+    }
+    foreach ($tempPath in @($stage, $smokeNc, $smokeJson, $installerStage, $sourceStage)) {
+        if ($tempPath -and (Test-Path -LiteralPath $tempPath)) {
+            Remove-Item -LiteralPath $tempPath -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    if ($backup -and $outputReplaced -and (Test-Path -LiteralPath $backup)) {
+        Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Pop-Location
+}

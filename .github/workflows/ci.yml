@@ -38,6 +38,8 @@ jobs:
           global-json-file: global.json
       - name: Prepare verified installer compiler
         run: ./scripts/prepare_inno.ps1
+      - name: Test installer version and mode logic
+        run: ./scripts/test_installer_modes.ps1
       - name: Test release validation and publication failure handling
         run: ./scripts/test_release_workflow.ps1
       - name: Locked restore, Release tests, publish, EXE smoke test and installer

@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+﻿#Requires -Version 7.0
 [CmdletBinding()]
 param()
 
@@ -116,6 +116,19 @@ function gh {
             $jqIndex = [Array]::IndexOf($arguments, '--jq')
             if ($jqIndex -lt 0 -or $arguments[$jqIndex + 1] -notmatch '\.tag_name\s*==\s*"v2\.7\.0"') { throw 'Release lookup must select the requested tag.' }
             if ($ghState.ReleaseState -eq 'missing') { return }
+            if ($ghState.ReleaseState -eq 'multiple-drafts') {
+                return @(
+                    (@{ isDraft = $true; url = 'https://example.invalid/test/releases/untagged-1' } | ConvertTo-Json -Compress),
+                    (@{ isDraft = $true; url = 'https://example.invalid/test/releases/untagged-2' } | ConvertTo-Json -Compress)
+                )
+            }
+            if ($ghState.ReleaseState -eq 'published-and-draft') {
+                return (
+                    (@{ isDraft = $true; url = 'https://example.invalid/test/releases/untagged-1' } | ConvertTo-Json -Compress) +
+                    "`n" +
+                    (@{ isDraft = $false; url = 'https://example.invalid/test/releases/v2.7.0' } | ConvertTo-Json -Compress)
+                )
+            }
             @{ isDraft = ($ghState.ReleaseState -eq 'draft'); url = 'https://example.invalid/test/releases/v2.7.0' } | ConvertTo-Json -Compress
         }
         'create' {
@@ -261,6 +274,14 @@ try {
     Invoke-FakePublish $fixture
     Assert-GhOperations 'resolve,view' 'A published release is unchanged on rerun'
     Assert-Check (-not $script:ghState.Published) 'A published release is never republished or overwritten'
+    Reset-Gh 'published-and-draft'
+    Invoke-FakePublish $fixture
+    Assert-GhOperations 'resolve,view' 'NDJSON containing a published release alongside a draft keeps the published release'
+    Assert-Check (-not $script:ghState.Published) 'A published release mixed with a draft is never republished or overwritten'
+    Reset-Gh 'multiple-drafts'
+    Assert-Throws { Invoke-FakePublish $fixture } 'Multiple draft releases for the same tag fail cleanly instead of crashing on NDJSON' 'Multiple draft releases'
+    Assert-GhOperations 'resolve,view' 'Duplicate draft releases stop before creating, uploading, or publishing'
+    Assert-Check (-not $script:ghState.Published) 'Duplicate draft releases never publish'
 
     Reset-Gh 'missing' 'view'
     Assert-Throws { Invoke-FakePublish $fixture } 'A failed release lookup cannot be treated as a missing release' 'Reading existing releases failed'

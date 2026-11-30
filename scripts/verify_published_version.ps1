@@ -32,13 +32,20 @@ foreach ($folder in $assets.packageFolders.Keys) {
 if (-not $manifestTool) { throw 'The restored Windows SDK manifest tool is missing.' }
 $evidence = Join-Path $root ('build/published-manifest-' + [Guid]::NewGuid().ToString('N') + '.xml')
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $evidence) | Out-Null
-& $manifestTool.FullName '-nologo' "-inputresource:$(Join-Path $publish 'CAD2NC.exe');#1" "-out:$evidence"
-if ($LASTEXITCODE -ne 0) { throw 'Cannot extract the published executable manifest.' }
-$manifest = [xml](Get-Content -LiteralPath $evidence -Raw)
-if ($manifest.assembly.assemblyIdentity.version -cne $release.WindowsVersion) {
-    throw 'Published native manifest version mismatch.'
+try {
+    & $manifestTool.FullName '-nologo' "-inputresource:$(Join-Path $publish 'CAD2NC.exe');#1" "-out:$evidence"
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot extract the published executable manifest.' }
+    $manifest = [xml](Get-Content -LiteralPath $evidence -Raw)
+    if ($manifest.assembly.assemblyIdentity.version -cne $release.WindowsVersion) {
+        throw 'Published native manifest version mismatch.'
+    }
+    if ($manifest.assembly.trustInfo.security.requestedPrivileges.requestedExecutionLevel.level -cne 'asInvoker') {
+        throw 'Published executable must retain asInvoker privileges.'
+    }
 }
-if ($manifest.assembly.trustInfo.security.requestedPrivileges.requestedExecutionLevel.level -cne 'asInvoker') {
-    throw 'Published executable must retain asInvoker privileges.'
+finally {
+    if (Test-Path -LiteralPath $evidence) {
+        Remove-Item -LiteralPath $evidence -Force
+    }
 }
 Write-Host "Verified published product $($release.Version), file/assembly/native manifest $($release.WindowsVersion)."

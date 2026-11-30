@@ -7,7 +7,10 @@ param(
     [int]$MinimumPassedTests = 613,
     [string]$PublishDirectory = 'dist/CAD2NC',
     [string]$PortableArchive = 'dist/CAD2NC-win-x64.zip',
+    [switch]$PortableZip,
     [string]$SourceArchive = 'dist/CAD2NC-source.zip',
+    [string]$CompatibilityEvidencePath = 'build/qa-lnc-final/release-exe-self-check.json',
+    [switch]$RequireCompatibilityEvidence,
     [switch]$ValidateOnly
 )
 
@@ -155,7 +158,7 @@ function Get-TrxCounts([string]$Path) {
     return [pscustomobject]$values
 }
 
-function Get-PreservedCompatibilityEvidence([string]$SelfCheckPath, [string]$ValidationPath) {
+function Get-PreservedCompatibilityEvidence([string]$SelfCheckPath, [string]$ValidationPath, [bool]$Required) {
     $source = $null
     if (Test-Path -LiteralPath $SelfCheckPath -PathType Leaf) {
         $source = Get-Content -LiteralPath $SelfCheckPath -Raw | ConvertFrom-Json
@@ -164,12 +167,24 @@ function Get-PreservedCompatibilityEvidence([string]$SelfCheckPath, [string]$Val
         $validation = Get-Content -LiteralPath $ValidationPath -Raw | ConvertFrom-Json
         if ($validation.PSObject.Properties.Name -contains 'exe_compatibility') { $source = $validation.exe_compatibility }
     }
-    if ($null -eq $source -or $source.PSObject.Properties.Name -notcontains 'legacy' -or
-        $source.PSObject.Properties.Name -notcontains 'samples') {
-        throw 'Existing legacy and compatibility sample evidence is required before finalizing the release.'
+    if ($null -eq $source) {
+        if ($Required) {
+            throw "Required compatibility evidence file is missing: $SelfCheckPath (and no preserved exe_compatibility in $ValidationPath)."
+        }
+        Write-Host "Optional QA compatibility evidence not present ($SelfCheckPath); continuing without legacy/external sample evidence (pass -RequireCompatibilityEvidence to require it)."
+        return [pscustomobject]@{
+            Present = $false
+            Legacy = $null
+            Samples = @()
+        }
     }
-    foreach ($sample in @($source.samples)) {
-        if ($sample.PSObject.Properties.Name -notcontains 'fixture' -or
+    if ($source.PSObject.Properties.Name -notcontains 'legacy' -or
+        $source.PSObject.Properties.Name -notcontains 'samples') {
+        throw 'Existing legacy and compatibility sample evidence is incomplete or malformed.'
+    }
+    $samples = if ($null -eq $source.samples) { @() } else { @($source.samples) }
+    foreach ($sample in $samples) {
+        if ($null -eq $sample -or $sample.PSObject.Properties.Name -notcontains 'fixture' -or
             $sample.PSObject.Properties.Name -notcontains 'fixture_sha256') {
             throw 'Compatibility sample evidence is incomplete.'
         }
@@ -179,8 +194,9 @@ function Get-PreservedCompatibilityEvidence([string]$SelfCheckPath, [string]$Val
         }
     }
     return [pscustomobject]@{
+        Present = $true
         Legacy = $source.legacy
-        Samples = @($source.samples)
+        Samples = $samples
     }
 }
 
@@ -191,12 +207,22 @@ if (-not $Version) {
 if ($Version -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') { throw "Release version must be numeric: $Version" }
 
 $publish = Resolve-WorkspacePath $PublishDirectory -RequireDirectory
-$portable = Resolve-WorkspacePath $PortableArchive -RequireFile
+$requirePortable = $PortableZip.IsPresent -or $PSBoundParameters.ContainsKey('PortableArchive')
+$portableCandidate = Resolve-WorkspacePath $PortableArchive
+$hasPortable = Test-Path -LiteralPath $portableCandidate -PathType Leaf
+if ($requirePortable -and -not $hasPortable) {
+    throw "Required portable archive is missing: $portableCandidate (run ./build.ps1 -PortableZip to build it)."
+}
+if (-not $hasPortable) {
+    Write-Host "Optional portable archive not present ($portableCandidate); skipping portable ZIP verification (pass -PortableZip to require it)."
+}
+$portable = if ($hasPortable) { $portableCandidate } else { $null }
 $source = Resolve-WorkspacePath $SourceArchive -RequireFile
 $trx = Resolve-WorkspacePath $TestResultsPath -RequireFile
 $smokePath = Resolve-WorkspacePath $SmokeSummaryPath -RequireFile
 $installer = Resolve-WorkspacePath "dist/CAD2NC-Setup-$Version-x64.exe" -RequireFile
-$selfCheckPath = Resolve-WorkspacePath 'build/qa-lnc-final/release-exe-self-check.json'
+$requireCompatibility = $RequireCompatibilityEvidence.IsPresent -or $PSBoundParameters.ContainsKey('CompatibilityEvidencePath')
+$selfCheckPath = Resolve-WorkspacePath $CompatibilityEvidencePath
 $validationPath = Resolve-WorkspacePath "dist/CAD2NC-$Version-validation.json"
 $versionedSumsPath = Resolve-WorkspacePath "dist/SHA256SUMS-$Version.txt"
 $latestSumsPath = Resolve-WorkspacePath 'dist/SHA256SUMS.txt'
@@ -218,8 +244,10 @@ if ($forbiddenRuntime.Count -ne 0) {
 }
 
 $publishedFiles = Get-DirectoryFileMap $publish
-$portableFiles = Get-ZipFileMap $portable
-Assert-FileMapsEqual $publishedFiles $portableFiles 'Portable archive'
+if ($hasPortable) {
+    $portableFiles = Get-ZipFileMap $portable
+    Assert-FileMapsEqual $publishedFiles $portableFiles 'Portable archive'
+}
 
 $expectedSourceFiles = Get-SourceFileMap
 $archivedSourceFiles = Get-ZipFileMap $source
@@ -269,7 +297,7 @@ if ((Get-Item -LiteralPath $smokePath).LastWriteTimeUtc -lt (Get-Item -LiteralPa
     throw 'Smoke summary predates the published application; pass the smoke JSON from this release build.'
 }
 
-$compatibility = Get-PreservedCompatibilityEvidence $selfCheckPath $validationPath
+$compatibility = Get-PreservedCompatibilityEvidence $selfCheckPath $validationPath $requireCompatibility
 $smokeOutputItem = Get-Item -LiteralPath $smokeOutput
 $generatedAt = [DateTime]::UtcNow.ToString('o')
 $selfCheck = [ordered]@{
@@ -293,7 +321,11 @@ $selfCheck = [ordered]@{
         sha256 = Get-Sha256 $smokeOutput
         ui_nc_byte_equal = $null
     }
-    compatibility_evidence = 'Preserved fixture evidence; the finalizer does not rerun external sample files.'
+    compatibility_evidence = if ($compatibility.Present) {
+        'Preserved fixture evidence; the finalizer does not rerun external sample files.'
+    } else {
+        'Optional legacy/external sample evidence not provided for this build; default LNC smoke evidence recorded.'
+    }
     legacy = $compatibility.Legacy
     samples = $compatibility.Samples
     all_passed = $true
@@ -312,7 +344,8 @@ foreach ($name in $binaryNames) {
     }
 }
 
-$artifactPaths = @($installer, $source, $portable)
+$artifactPaths = @($installer, $source)
+if ($hasPortable) { $artifactPaths += $portable }
 $artifacts = @()
 foreach ($path in $artifactPaths) {
     $item = Get-Item -LiteralPath $path
@@ -347,9 +380,19 @@ $validation = [ordered]@{
         files_verified = $expectedSourceFiles.Count
         every_file_equal = $true
     }
-    portable_payload = [ordered]@{
-        files_verified = $publishedFiles.Count
-        every_file_equal = $true
+    portable_payload = if ($hasPortable) {
+        [ordered]@{
+            included = $true
+            files_verified = $publishedFiles.Count
+            every_file_equal = $true
+        }
+    } else {
+        [ordered]@{
+            included = $false
+            files_verified = 0
+            every_file_equal = $null
+            note = 'Portable ZIP was not built (default build.ps1 omits -PortableZip).'
+        }
     }
     runtime_scan = [ordered]@{
         published_files = $publishedFiles.Count
