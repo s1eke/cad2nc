@@ -11,9 +11,12 @@ public sealed partial class MainWindow
 
     private async Task<bool> SaveFileAsync(bool nc, bool forcePicker)
     {
-        if (_fileWriteOpen || _dialogOpen || _pickerOpen || _session.Document is null || _session.IsBusy ||
+        if (_fileWriteOpen || _dialogOpen || _pickerOpen || _printingLabels || _settingsActionPending ||
+            _session.Document is null || _session.IsBusy ||
             (_openGate.IsBusy && !_confirmingDiscard) || (_closeDialogOpen && !_confirmingDiscard)) return false;
+        if (!nc) CommitPendingParameterInputs();
         if (nc && !_session.CanExport) return false;
+        if (!nc && !_session.CanSaveTask) return false;
         _fileWriteOpen = true;
         QueueRefresh();
         var document = _session.Document;
@@ -41,7 +44,11 @@ public sealed partial class MainWindow
                 var paths = await _session.ExportBatchNcAsync(directory);
                 ShowNotice("批量 NC 已导出", string.Join(Environment.NewLine, paths), InfoBarSeverity.Success);
                 var openBatch = new Button { Content = "打开文件夹" };
-                openBatch.Click += async (_, _) => await OpenDirectoryAsync(directory);
+                openBatch.Click += async (_, _) =>
+                {
+                    try { await OpenDirectoryAsync(directory); }
+                    catch (Exception openError) { ShowNotice("无法打开文件夹", openError.Message, InfoBarSeverity.Error); }
+                };
                 Notice.ActionButton = openBatch;
                 return true;
             }
@@ -69,7 +76,11 @@ public sealed partial class MainWindow
                 else await _session.SaveTaskAsync(path);
                 ShowNotice(nc ? "NC 已导出" : "任务已保存", path, InfoBarSeverity.Success);
                 var open = new Button { Content = "打开文件夹" };
-                open.Click += async (_, _) => await OpenDirectoryAsync(Path.GetDirectoryName(path)!);
+                open.Click += async (_, _) =>
+                {
+                    try { await OpenDirectoryAsync(Path.GetDirectoryName(path)!); }
+                    catch (Exception openError) { ShowNotice("无法打开文件夹", openError.Message, InfoBarSeverity.Error); }
+                };
                 Notice.ActionButton = open;
                 return true;
             }
@@ -78,7 +89,11 @@ public sealed partial class MainWindow
         {
             ShowNotice(nc ? "导出失败" : "保存失败", error.Message, InfoBarSeverity.Error);
             var retry = new Button { Content = "更换保存位置…" };
-            retry.Click += async (_, _) => await SaveFileAsync(nc, true);
+            retry.Click += async (_, _) =>
+            {
+                try { await SaveFileAsync(nc, true); }
+                catch (Exception retryError) { ShowNotice(nc ? "导出失败" : "保存失败", retryError.Message, InfoBarSeverity.Error); }
+            };
             Notice.ActionButton = retry;
             return false;
         }
@@ -93,9 +108,15 @@ public sealed partial class MainWindow
         {
             // FileTypeChoices does not accept compound suffixes. Keep the full task
             // suffix in the name and confirm overwrite only after path normalization.
-            try { Directory.CreateDirectory(directory); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            { directory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments); }
+            var (resolvedDirectory, exists) = await Task.Run(() =>
+            {
+                var target = directory;
+                try { Directory.CreateDirectory(target); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                { target = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments); }
+                return (target, Directory.Exists(target));
+            });
+            if (_closingApproved) return null;
             var extension = nc ? ".nc" : ".json";
             var picker = new FileSavePicker(AppWindow.Id)
             {
@@ -103,7 +124,7 @@ public sealed partial class MainWindow
                 DefaultFileExtension = extension,
                 ShowOverwritePrompt = false
             };
-            if (Directory.Exists(directory)) picker.SuggestedFolder = directory;
+            if (exists) picker.SuggestedFolder = resolvedDirectory;
             picker.FileTypeChoices.Add(nc ? "NC 程序" : "加工任务 (.cad2nc.json)", new[] { extension });
             return (await picker.PickSaveFileAsync())?.Path;
         }
@@ -116,8 +137,10 @@ public sealed partial class MainWindow
         _pickerOpen = true;
         try
         {
+            var exists = await Task.Run(() => Directory.Exists(current));
+            if (_closingApproved) return null;
             var picker = new FolderPicker(AppWindow.Id) { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
-            if (Directory.Exists(current)) picker.SuggestedFolder = current;
+            if (exists) picker.SuggestedFolder = current;
             return (await picker.PickSingleFolderAsync())?.Path;
         }
         finally { _pickerOpen = false; }
@@ -127,7 +150,7 @@ public sealed partial class MainWindow
     {
         try
         {
-            Directory.CreateDirectory(directory);
+            await Task.Run(() => Directory.CreateDirectory(directory));
             if (!await Launcher.LaunchFolderPathAsync(directory)) throw new IOException("无法打开文件夹：" + directory);
         }
         catch (Exception error) { ShowNotice("无法打开文件夹", error.Message, InfoBarSeverity.Error); }

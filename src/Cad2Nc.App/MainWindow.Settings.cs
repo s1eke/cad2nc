@@ -16,9 +16,7 @@ public sealed partial class MainWindow
     private readonly List<Control> _settingsPreferenceControls = [];
     private readonly Dictionary<string, Button> _settingsParameterButtons = [];
 
-    private bool SettingsActionBlocked => ConfigurationActionBlocked || _closingApproved || _settingsActionPending;
-
-    private void Settings_Click(object sender, RoutedEventArgs e) => NavigateToPage(AppPage.Settings);
+    private bool SettingsActionBlocked => ConfigurationActionBlocked || _closingApproved;
 
     private void RefreshSettings()
     {
@@ -103,7 +101,12 @@ public sealed partial class MainWindow
             };
             AutomationProperties.SetAutomationId(button, id);
             AutomationProperties.SetName(button, label);
-            button.Click += async (_, _) => await RunSettingsParameterActionAsync(action);
+            button.Click += async (_, _) =>
+            {
+                try { await RunSettingsParameterActionAsync(action); }
+                catch (OperationCanceledException) { }
+                catch (Exception error) { ReportSettingsError(error.Message); }
+            };
             Grid.SetColumn(button, _settingsParameterButtons.Count % 2);
             Grid.SetRow(button, _settingsParameterButtons.Count / 2);
             parameterActions.Children.Add(button);
@@ -156,7 +159,12 @@ public sealed partial class MainWindow
         {
             var button = new Button { Content = text, MinHeight = 40 };
             AutomationProperties.SetName(button, name);
-            button.Click += async (_, _) => await action();
+            button.Click += async (_, _) =>
+            {
+                try { await action(); }
+                catch (OperationCanceledException) { }
+                catch (Exception error) { ReportSettingsError(error.Message); }
+            };
             actions.Children.Add(button);
             _settingsPreferenceControls.Add(button);
         }
@@ -170,8 +178,10 @@ public sealed partial class MainWindow
         try
         {
             var current = nc ? _session.Store.NcDirectory : _session.Store.TaskDirectory;
+            var exists = await Task.Run(() => Directory.Exists(current));
+            if (_closingApproved) return;
             var picker = new FolderPicker(AppWindow.Id) { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
-            if (Directory.Exists(current)) picker.SuggestedFolder = current;
+            if (exists) picker.SuggestedFolder = current;
             var selected = await picker.PickSingleFolderAsync();
             if (selected is null || _closingApproved) return;
             if (nc) _session.Store.UpdateNcDirectory(selected.Path); else _session.Store.UpdateTaskDirectory(selected.Path);
@@ -189,7 +199,8 @@ public sealed partial class MainWindow
         try
         {
             var current = nc ? _session.Store.NcDirectory : _session.Store.TaskDirectory;
-            Directory.CreateDirectory(current);
+            await Task.Run(() => Directory.CreateDirectory(current));
+            if (_closingApproved) return;
             if (!await Launcher.LaunchFolderPathAsync(current)) throw new IOException("无法打开文件夹：" + current);
             ClearSettingsError();
         }
@@ -234,12 +245,13 @@ public sealed partial class MainWindow
     private async Task RunSettingsParameterActionAsync(string action)
     {
         if (SettingsActionBlocked || _session.IsNcDocument) return;
+        if (action is "export" or "startup") CommitPendingParameterInputs();
         _settingsActionPending = true;
         ClearSettingsError(); RefreshSettings();
         try
         {
-            if (action == "import") await ImportConfigAsync();
-            else if (action == "export") await ExportConfigAsync();
+            if (action == "import") await ImportConfigAsync(fromSettingsAction: true);
+            else if (action == "export") await ExportConfigAsync(fromSettingsAction: true);
             else if (action == "startup")
             {
                 if (HasReusableConfigurationErrors) throw new InvalidOperationException("请先修正工艺参数，再保存启动默认值。");

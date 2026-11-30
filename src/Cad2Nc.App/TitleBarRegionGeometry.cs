@@ -69,6 +69,18 @@ internal static class TitleBarRegionGeometry
         return new(caption.ToArray(), passthrough.Distinct().ToArray());
     }
 
+    internal static double ComputeHeaderCommandWidth(double windowWidth, double reservedWidth)
+    {
+        if (!double.IsFinite(windowWidth) || windowWidth <= 0)
+            return 0;
+        var safeReserved = double.IsFinite(reservedWidth) ? Math.Max(0, reservedWidth) : 0;
+        var titleMinWidth = windowWidth < 580 ? 48d : windowWidth < 900 ? 108d : 250d;
+        var available = Math.Max(0, windowWidth - safeReserved - titleMinWidth);
+        var maxWidth = Math.Min(580d, available);
+        var minWidth = Math.Min(110d, maxWidth);
+        return Math.Clamp(available, minWidth, maxWidth);
+    }
+
     private static void Subtract(TitleBarPixelRect region, TitleBarPixelRect button, List<TitleBarPixelRect> result)
     {
         var left = Math.Max(region.X, button.X);

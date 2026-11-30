@@ -2,6 +2,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <!-- Windows SDK minimum API floor (19041 is the SDK version for Windows 10 22H2 / build 19045 enforced by installer/CAD2NC.iss). -->
     <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
     <RootNamespace>Cad2Nc.App</RootNamespace>
     <AssemblyName>CAD2NC</AssemblyName>

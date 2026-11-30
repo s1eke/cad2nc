@@ -50,6 +50,7 @@ public sealed partial class MainWindow : Window
     private string? _presentedValidationField;
     private ScenePoint _displayOrigin;
     private readonly Dictionary<string, NumberBox> _numberBoxes;
+    private readonly HashSet<string> _pendingNumberBoxCommits = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, string> FieldNames = new()
     {
         ["ToolNumber"] = "刀号", ["Diameter"] = "刀径", ["SpindleSpeed"] = "主轴转速",
@@ -94,7 +95,8 @@ public sealed partial class MainWindow : Window
                 RoundingAlgorithm = RoundingAlgorithm.RoundHalfAwayFromZero
             }
         };
-        StepDownBox.LostFocus += Parameter_LostFocus;
+        foreach (var box in _numberBoxes.Values)
+            box.LostFocus += Parameter_LostFocus;
         Root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(Root_PointerPressed), handledEventsToo: true);
         SetConfigurationSource(ConfigurationDefaults.Name(_session.Config.Machine.Profile) + " · 启动参数", _session.Config);
         ContourList.ItemsSource = _filteredContours;
@@ -116,12 +118,17 @@ public sealed partial class MainWindow : Window
         };
         Root.Loaded += async (_, _) =>
         {
-            if (_rootLoaded) return;
-            _rootLoaded = true;
-            Refresh();
-            var pending = _openGate.MarkReady(out var rejected);
-            if (pending is not null) await OpenReservedAsync(pending);
-            if (rejected) ShowOpenInProgress();
+            try
+            {
+                if (_rootLoaded) return;
+                _rootLoaded = true;
+                Refresh();
+                var pending = _openGate.MarkReady(out var rejected);
+                if (pending is not null) await OpenReservedAsync(pending);
+                if (rejected) ShowOpenInProgress();
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception error) { ShowNotice("初始化失败", error.Message, InfoBarSeverity.Error); }
         };
         Root.SizeChanged += (_, _) => { if (_numberBoxes is not null) ApplyView(); };
         AppWindow.Closing += Window_Closing;
@@ -130,8 +137,8 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) => { StopPlaybackTimer(); _labelPrinter.Dispose(); _session.Dispose(); try { _session.Store.Save(); } catch (IOException) { } catch (UnauthorizedAccessException) { } Preview.ReleaseResources(); };
         AddAccelerator(VirtualKey.O, VirtualKeyModifiers.Control, async () => await OpenCadAsync());
         AddAccelerator(VirtualKey.S, VirtualKeyModifiers.Control, async () => await SaveTaskAsync(false));
-        AddAccelerator(VirtualKey.Z, VirtualKeyModifiers.Control, () => { if (!ConfigurationActionBlocked && _session.CanUndo) { _shownConfig = null; _session.Undo(); } return Task.CompletedTask; });
-        AddAccelerator(VirtualKey.Y, VirtualKeyModifiers.Control, () => { if (!ConfigurationActionBlocked && _session.CanRedo) { _shownConfig = null; _session.Redo(); } return Task.CompletedTask; });
+        AddAccelerator(VirtualKey.Z, VirtualKeyModifiers.Control, () => { if (!ConfigurationActionBlocked && _session.CanUndo) { _pendingNumberBoxCommits.Clear(); _shownConfig = null; _session.Undo(); } return Task.CompletedTask; });
+        AddAccelerator(VirtualKey.Y, VirtualKeyModifiers.Control, () => { if (!ConfigurationActionBlocked && _session.CanRedo) { _pendingNumberBoxCommits.Clear(); _shownConfig = null; _session.Redo(); } return Task.CompletedTask; });
         AddAccelerator(VirtualKey.F5, VirtualKeyModifiers.None, GenerateAsync);
         SyncParameters(); ApplyView(); _syncing = false; Refresh();
     }
@@ -156,7 +163,13 @@ public sealed partial class MainWindow : Window
     private void AddAccelerator(VirtualKey key, VirtualKeyModifiers modifiers, Func<Task> action)
     {
         var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
-        accelerator.Invoked += async (_, args) => { args.Handled = true; await action(); };
+        accelerator.Invoked += async (_, args) =>
+        {
+            args.Handled = true;
+            try { await action(); }
+            catch (OperationCanceledException) { }
+            catch (Exception error) { ShowNotice("操作失败", error.Message, InfoBarSeverity.Error); }
+        };
         Root.KeyboardAccelerators.Add(accelerator);
     }
     private void Session_Changed(object? sender, PropertyChangedEventArgs e) => QueueRefresh();
@@ -217,18 +230,20 @@ public sealed partial class MainWindow : Window
             OpenCadButton.Visibility = workbenchVisibility;
             GenerateButton.Visibility = SaveButton.Visibility = SaveAsButton.Visibility = ExportAsButton.Visibility = BatchExportButton.Visibility = UndoButton.Visibility = RedoButton.Visibility = PrintLabelButton.Visibility = editingVisibility;
             ExportButton.Visibility = editingVisibility;
-            GenerateButton.IsEnabled = _session.CanGenerate;
-            ExportButton.IsEnabled = _session.CanExport && !_fileWriteOpen;
+            GenerateButton.IsEnabled = _session.CanGenerate && !ConfigurationActionBlocked;
+            ExportButton.IsEnabled = _session.CanExport && !ConfigurationActionBlocked;
             ExportAsButton.IsEnabled = ExportButton.IsEnabled;
-            BatchExportButton.IsEnabled = _session.Document is not null && !_session.IsBusy &&
+            BatchExportButton.IsEnabled = !ConfigurationActionBlocked && _session.Document is not null &&
                 ToolpathPlanner.FindSheetCandidates(_session.Document).Count > 1 && _session.ValidationErrors.Count == 0;
             PrintLabelButton.IsEnabled = CanPrintLabels;
             CopyNcButton.IsEnabled = _session.CanCopy;
-            SaveButton.IsEnabled = _session.CanSaveTask && !_fileWriteOpen;
-            UndoButton.IsEnabled = _session.CanUndo; RedoButton.IsEnabled = _session.CanRedo;
+            SaveButton.IsEnabled = _session.CanSaveTask && !ConfigurationActionBlocked;
+            UndoButton.IsEnabled = _session.CanUndo && !ConfigurationActionBlocked;
+            RedoButton.IsEnabled = _session.CanRedo && !ConfigurationActionBlocked;
             CancelButton.Visibility = _page == AppPage.Workbench && _session.IsBusy ? Visibility.Visible : Visibility.Collapsed;
             BusyRing.IsActive = _session.IsBusy;
             SyncParameters(); ApplyView();
+            ScheduleTitleBarRegionsUpdate();
             if (!ReferenceEquals(_shownNc, _session.NcLines)) { _shownNc = _session.NcLines; SetNcRows(_shownNc); }
             BuildScene(documentChanged || ncChanged);
             RefreshPlaybackProgram();
@@ -556,32 +571,60 @@ public sealed partial class MainWindow : Window
     private void Parameter_Changed(NumberBox sender, NumberBoxValueChangedEventArgs args)
     {
         if (_syncing || ConfigurationActionBlocked || sender.Tag is not string field) return;
+        _pendingNumberBoxCommits.Remove(field);
         CommitParameterValue(sender, field, args.NewValue);
     }
 
     private void Parameter_LostFocus(object sender, RoutedEventArgs e)
     {
         if (_syncing || ConfigurationActionBlocked || sender is not NumberBox box || box.Tag is not string field) return;
+        _pendingNumberBoxCommits.Add(field);
         // NumberBox evaluates its text as focus changes. Defer one UI turn so the
         // commit sees the parsed value even when the user leaves by clicking elsewhere.
-        DispatcherQueue.TryEnqueue(() =>
-        {
-            if (!_syncing && !ConfigurationActionBlocked && box.IsEnabled)
-                CommitParameterValue(box, field, box.Value);
-        });
+        DispatcherQueue.TryEnqueue(() => CommitPendingNumberBox(box, field));
     }
 
     private void Root_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (_syncing || ConfigurationActionBlocked || StepDownBox.FocusState == FocusState.Unfocused) return;
-        if (IsDescendantOf(e.OriginalSource as DependencyObject, StepDownBox)) return;
-        // Blank panels and some headers do not take focus themselves. Commit on
-        // the click so leaving the editor has the same effect everywhere.
-        DispatcherQueue.TryEnqueue(() =>
+        if (_syncing || ConfigurationActionBlocked) return;
+        var source = e.OriginalSource as DependencyObject;
+        if (ToolTypeBox.FocusState != FocusState.Unfocused && !IsDescendantOf(source, ToolTypeBox))
+            DispatcherQueue.TryEnqueue(CommitToolType);
+
+        foreach (var (field, box) in _numberBoxes)
         {
-            if (!_syncing && !ConfigurationActionBlocked)
-                CommitParameterValue(StepDownBox, "LeaveSkin", StepDownBox.Value);
-        });
+            if (box.FocusState == FocusState.Unfocused || IsDescendantOf(source, box)) continue;
+            _pendingNumberBoxCommits.Add(field);
+            // Blank panels and some headers do not take focus themselves. Commit on
+            // the click so leaving any parameter editor has the same effect everywhere.
+            DispatcherQueue.TryEnqueue(() => CommitPendingNumberBox(box, field));
+            break;
+        }
+    }
+
+    private void CommitPendingParameterInputs()
+    {
+        if (_syncing || ConfigurationActionBlocked) return;
+        CommitToolType();
+
+        List<(string Field, NumberBox Box)> targets = [];
+        foreach (var (field, box) in _numberBoxes)
+        {
+            if (box.FocusState != FocusState.Unfocused)
+                _pendingNumberBoxCommits.Add(field);
+            if (_pendingNumberBoxCommits.Contains(field))
+                targets.Add((field, box));
+        }
+        foreach (var (field, box) in targets)
+            CommitPendingNumberBox(box, field);
+    }
+
+    private void CommitPendingNumberBox(NumberBox box, string field)
+    {
+        if (!_pendingNumberBoxCommits.Remove(field)) return;
+        if (_syncing || ConfigurationActionBlocked || !box.IsEnabled) return;
+        var parsed = NumberInputNormalizer.ParseText(box.Text);
+        CommitParameterValue(box, field, parsed);
     }
 
     private static bool IsDescendantOf(DependencyObject? source, DependencyObject ancestor)
@@ -598,13 +641,13 @@ public sealed partial class MainWindow : Window
         if ((field is "ToolNumber" or "LengthOffset" or "SpindleSpeed") && (value != Math.Truncate(value) || value < int.MinValue || value > int.MaxValue))
         { _invalidNumberFields.Add(field); _session.SetInputError(field, "请输入整数", rejectedValue: value); return; }
         var normalized = NumberInputNormalizer.Normalize(field, value);
-        if (!normalized.Equals(value))
+        if (!sender.Value.Equals(normalized))
         {
             _syncing = true;
             try { sender.Value = normalized; }
             finally { _syncing = false; }
-            value = normalized;
         }
+        value = normalized;
         _invalidNumberFields.Remove(field);
         if (field is "ManualOriginX" or "ManualOriginY")
         {
@@ -635,11 +678,25 @@ public sealed partial class MainWindow : Window
         };
         _session.UpdateConfig(config);
     }
-    private void ToolType_Changed(object sender, TextChangedEventArgs e)
-    { if (!_syncing) _session.UpdateConfig(_session.Config with { Tool = _session.Config.Tool with { ToolType = ToolTypeBox.Text } }); }
+
+    private void ToolType_LostFocus(object sender, RoutedEventArgs e) => CommitToolType();
+
+    private void ToolType_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter) CommitToolType();
+    }
+
+    private void CommitToolType()
+    {
+        if (_syncing || ConfigurationActionBlocked || !ToolTypeBox.IsEnabled) return;
+        var text = ToolTypeBox.Text ?? "";
+        if (text == _session.Config.Tool.ToolType) return;
+        _session.UpdateConfig(_session.Config with { Tool = _session.Config.Tool with { ToolType = text } });
+    }
+
     private void Direction_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (_syncing) return;
+        if (_syncing || ConfigurationActionBlocked) return;
         _session.UpdateConfig(_session.Config with
         {
             Tool = _session.Config.Tool with { SpindleDirection = SpindleDirectionBox.SelectedIndex == 1 ? SpindleDirection.Counterclockwise : SpindleDirection.Clockwise },
@@ -704,10 +761,19 @@ public sealed partial class MainWindow : Window
         else ContourList.SelectedItems.Add(row);
         ContourList.ScrollIntoView(row);
     }
-    private void IncludeVisible_Click(object sender, RoutedEventArgs e) => _session.SetIncluded(_filteredContours.Select(c => c.Id), true);
-    private void ExcludeVisible_Click(object sender, RoutedEventArgs e) => _session.SetIncluded(_filteredContours.Select(c => c.Id), false);
+    private void IncludeVisible_Click(object sender, RoutedEventArgs e)
+    {
+        if (ConfigurationActionBlocked || _session.IsNcDocument) return;
+        _session.SetIncluded(_filteredContours.Select(c => c.Id), true);
+    }
+    private void ExcludeVisible_Click(object sender, RoutedEventArgs e)
+    {
+        if (ConfigurationActionBlocked || _session.IsNcDocument) return;
+        _session.SetIncluded(_filteredContours.Select(c => c.Id), false);
+    }
     private void IncludeParts_Click(object sender, RoutedEventArgs e)
     {
+        if (ConfigurationActionBlocked || _session.IsNcDocument) return;
         _session.SetIncluded(_filteredContours.Where(c => c.IsOuterCandidate).Select(c => c.Id), false);
         _session.SetIncluded(_filteredContours.Where(c => !c.IsOuterCandidate).Select(c => c.Id), true);
     }
@@ -715,6 +781,7 @@ public sealed partial class MainWindow : Window
     private void SetInside_Click(object sender, RoutedEventArgs e) => SetSide(CutSide.Inside);
     private void SetSide(CutSide side)
     {
+        if (ConfigurationActionBlocked || _session.IsNcDocument) return;
         var ids = ContourList.SelectedItems.OfType<ContourRow>().Select(c => c.Id).ToArray();
         if (ids.Length == 0) { ShowNotice("先选中轮廓", "在列表或画布中选中要修改的轮廓。Ctrl / Shift 可多选。", InfoBarSeverity.Informational); return; }
         _session.SetCutSide(ids, side);
@@ -744,18 +811,38 @@ public sealed partial class MainWindow : Window
         if (_syncing || Preview is null) return;
         _session.CurrentView = _session.CurrentView with { ShowSource = SourceToggle.IsChecked, ShowFinished = FinishedToggle.IsChecked, ShowRapid = RapidToggle.IsChecked, ShowToolpaths = ToolpathToggle.IsChecked, ShowDirections = DirectionsToggle.IsChecked };
     }
-    private void Undo_Click(object sender, RoutedEventArgs e) { _shownConfig = null; _session.Undo(); }
-    private void Redo_Click(object sender, RoutedEventArgs e) { _shownConfig = null; _session.Redo(); }
-    private void RestoreDefaults_Click(object sender, RoutedEventArgs e) => ApplyNamedConfiguration(new(
-        ConfigurationDefaults.Name(_session.Config.Machine.Profile), ConfigurationDefaults.ForProfile(_session.Config.Machine.Profile)));
+    private void Undo_Click(object sender, RoutedEventArgs e)
+    {
+        if (ConfigurationActionBlocked || !_session.CanUndo) return;
+        _pendingNumberBoxCommits.Clear();
+        _shownConfig = null;
+        _session.Undo();
+    }
+    private void Redo_Click(object sender, RoutedEventArgs e)
+    {
+        if (ConfigurationActionBlocked || !_session.CanRedo) return;
+        _pendingNumberBoxCommits.Clear();
+        _shownConfig = null;
+        _session.Redo();
+    }
     private void Cancel_Click(object sender, RoutedEventArgs e) => _session.Cancel();
 
-    private async void OpenCad_Click(object sender, RoutedEventArgs e) => await OpenCadAsync();
+    private async void OpenCad_Click(object sender, RoutedEventArgs e)
+    {
+        try { await OpenCadAsync(); }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { ShowNotice("文件未打开", error.Message, InfoBarSeverity.Error); }
+    }
     private Task OpenCadAsync() => OpenWithPickerAsync(false);
-    private async void OpenTask_Click(object sender, RoutedEventArgs e) => await OpenWithPickerAsync(true);
+    private async void OpenTask_Click(object sender, RoutedEventArgs e)
+    {
+        try { await OpenWithPickerAsync(true); }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { ShowNotice("文件未打开", error.Message, InfoBarSeverity.Error); }
+    }
     private async Task OpenWithPickerAsync(bool task)
     {
-        if (_fileWriteOpen || _dialogOpen || _pickerOpen || _closeDialogOpen || _closingApproved || !_openGate.TryBegin())
+        if (_fileWriteOpen || _dialogOpen || _pickerOpen || _closeDialogOpen || _closingApproved || _printingLabels || _settingsActionPending || !_openGate.TryBegin())
         { ShowOpenInProgress(); return; }
         try
         {
@@ -771,14 +858,19 @@ public sealed partial class MainWindow : Window
     private Task OpenPathAsync(string path) => RequestOpenAsync(FileOpenRequest.FromPaths([path], allowTask: true));
     private async Task RequestOpenAsync(FileOpenRequest request)
     {
-        if (!request.IsValid) { ShowNotice("文件未打开", request.Error!, InfoBarSeverity.Warning); return; }
-        if (request.IsActivationOnly) return;
-        if (_fileWriteOpen || _dialogOpen || _pickerOpen || _closeDialogOpen || _closingApproved) { ShowOpenInProgress(); return; }
-        switch (_openGate.Admit(request))
+        try
         {
-            case OpenRequestAdmission.Start: await OpenReservedAsync(request); break;
-            case OpenRequestAdmission.Rejected: ShowOpenInProgress(); break;
+            if (!request.IsValid) { ShowNotice("文件未打开", request.Error!, InfoBarSeverity.Warning); return; }
+            if (request.IsActivationOnly) return;
+            if (_fileWriteOpen || _dialogOpen || _pickerOpen || _closeDialogOpen || _closingApproved || _printingLabels || _settingsActionPending) { ShowOpenInProgress(); return; }
+            switch (_openGate.Admit(request))
+            {
+                case OpenRequestAdmission.Start: await OpenReservedAsync(request); break;
+                case OpenRequestAdmission.Rejected: ShowOpenInProgress(); break;
+            }
         }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { ShowNotice("文件未打开", error.Message, InfoBarSeverity.Error); }
     }
 
     private async Task OpenReservedAsync(FileOpenRequest request)
@@ -798,8 +890,9 @@ public sealed partial class MainWindow : Window
             if (request.IsTask) await LoadTaskAsync(request.Path!);
             else if (request.Kind == FileOpenKind.Nc)
             {
-                try { Notice.IsOpen = false; await _session.LoadNcAsync(request.Path!); Refresh(); }
-                catch (OperationCanceledException) { }
+                Notice.IsOpen = false;
+                await _session.LoadNcAsync(request.Path!);
+                Refresh();
             }
             else await LoadCadAsync(request.Path!);
         }
@@ -811,7 +904,7 @@ public sealed partial class MainWindow : Window
     private void Root_DragOver(object sender, DragEventArgs e)
     {
         e.Handled = true;
-        var available = !_openGate.IsBusy && !_fileWriteOpen && !_dialogOpen && !_pickerOpen && !_closeDialogOpen && !_closingApproved;
+        var available = !_openGate.IsBusy && !_fileWriteOpen && !_dialogOpen && !_pickerOpen && !_closeDialogOpen && !_closingApproved && !_printingLabels && !_settingsActionPending;
         e.AcceptedOperation = available && e.DataView.Contains(StandardDataFormats.StorageItems) ? DataPackageOperation.Copy : DataPackageOperation.None;
         DropHighlight.Visibility = e.AcceptedOperation == DataPackageOperation.Copy ? Visibility.Visible : Visibility.Collapsed;
         e.DragUIOverride.Caption = available ? "松开以打开一份 DWG / DXF / NC" : "当前打开流程尚未结束，请稍后重试";
@@ -829,7 +922,7 @@ public sealed partial class MainWindow : Window
     {
         e.Handled = true;
         DropHighlight.Visibility = Visibility.Collapsed;
-        if (_fileWriteOpen || _dialogOpen || _pickerOpen || _closeDialogOpen || _closingApproved || !_openGate.TryBegin())
+        if (_fileWriteOpen || _dialogOpen || _pickerOpen || _closeDialogOpen || _closingApproved || _printingLabels || _settingsActionPending || !_openGate.TryBegin())
         { ShowOpenInProgress(); return; }
         try
         {
@@ -863,12 +956,23 @@ public sealed partial class MainWindow : Window
     private async Task LoadCadAsync(string path)
     {
         try { Notice.IsOpen = false; await _session.LoadCadAsync(path); Refresh(); }
-        catch (OperationCanceledException) { }
         catch (Exception error) { ShowNotice("导入失败", error.Message, InfoBarSeverity.Error); }
     }
     private async Task LoadTaskAsync(string path)
     {
-        try { Notice.IsOpen = false; await _session.LoadTaskAsync(path); SetConfigurationSource("任务中的参数", _session.Config); Refresh(); }
+        var expectedTaskPath = Path.GetFullPath(path);
+        var previousRevision = _session.Revision;
+        try
+        {
+            Notice.IsOpen = false;
+            await _session.LoadTaskAsync(path);
+            if (_session.Revision != previousRevision &&
+                string.Equals(_session.TaskPath, expectedTaskPath, StringComparison.OrdinalIgnoreCase))
+            {
+                SetConfigurationSource("任务中的参数", _session.Config);
+            }
+            Refresh();
+        }
         catch (SourceFileMissingException error)
         {
             var result = await ShowDialogAsync("找不到任务源图纸", $"{error.SourcePath}\n\n请选择原 CAD 文件。内容不一致时不会套用旧轮廓选择。", "定位图纸", "取消");
@@ -876,22 +980,50 @@ public sealed partial class MainWindow : Window
             {
                 var relocated = await PickOpenAsync(".dwg", ".dxf");
                 if (relocated is not null)
-                    try { await _session.LoadTaskAsync(path, relocated); SetConfigurationSource("任务中的参数", _session.Config); Refresh(); }
+                {
+                    var relocatedRevision = _session.Revision;
+                    try
+                    {
+                        await _session.LoadTaskAsync(path, relocated);
+                        if (_session.Revision != relocatedRevision &&
+                            string.Equals(_session.TaskPath, expectedTaskPath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            SetConfigurationSource("任务中的参数", _session.Config);
+                        }
+                        Refresh();
+                    }
                     catch (Exception relocationError) { ShowNotice("任务未打开", relocationError.Message, InfoBarSeverity.Error); }
+                }
             }
         }
-        catch (OperationCanceledException) { }
         catch (Exception error) { ShowNotice("任务未打开", error.Message, InfoBarSeverity.Error); }
     }
-    private async void Save_Click(object sender, RoutedEventArgs e) => await SaveTaskAsync(false);
-    private async void SaveAs_Click(object sender, RoutedEventArgs e) => await SaveTaskAsync(true);
+    private async void Save_Click(object sender, RoutedEventArgs e)
+    {
+        try { await SaveTaskAsync(false); }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { ShowNotice("保存失败", error.Message, InfoBarSeverity.Error); }
+    }
+    private async void SaveAs_Click(object sender, RoutedEventArgs e)
+    {
+        try { await SaveTaskAsync(true); }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { ShowNotice("保存失败", error.Message, InfoBarSeverity.Error); }
+    }
     private Task<bool> SaveTaskAsync(bool forcePicker) => SaveFileAsync(false, forcePicker);
-    private async void Generate_Click(object sender, RoutedEventArgs e) => await GenerateAsync();
+    private async void Generate_Click(object sender, RoutedEventArgs e)
+    {
+        try { await GenerateAsync(); }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { ShowNotice("无法生成完整刀路", error.Message, InfoBarSeverity.Error); }
+    }
     private async Task GenerateAsync()
     {
-        if (_fileWriteOpen || _dialogOpen || _pickerOpen || !_session.CanGenerate) return;
+        if (_fileWriteOpen || _dialogOpen || _pickerOpen || _printingLabels || _settingsActionPending ||
+            _openGate.IsBusy || _closeDialogOpen || _closingApproved) return;
+        CommitPendingParameterInputs();
+        if (!_session.CanGenerate) { Refresh(); return; }
         try { Notice.IsOpen = false; await _session.GenerateAsync(); }
-        catch (OperationCanceledException) { }
         catch (Exception error) { ShowNotice("无法生成完整刀路", error.Message, InfoBarSeverity.Error); }
         finally
         {
@@ -914,15 +1046,39 @@ public sealed partial class MainWindow : Window
             ApplyView(); RefreshWorkflow();
         }
     }
-    private async void Export_Click(object sender, RoutedEventArgs e) => await SaveFileAsync(true, false);
-    private async void ExportAs_Click(object sender, RoutedEventArgs e) => await SaveFileAsync(true, true);
+    private async void Export_Click(object sender, RoutedEventArgs e)
+    {
+        try { await SaveFileAsync(true, false); }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { ShowNotice("导出失败", error.Message, InfoBarSeverity.Error); }
+    }
+    private async void ExportAs_Click(object sender, RoutedEventArgs e)
+    {
+        try { await SaveFileAsync(true, true); }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { ShowNotice("导出失败", error.Message, InfoBarSeverity.Error); }
+    }
     private async void BatchExport_Click(object sender, RoutedEventArgs e)
     {
-        if (_fileWriteOpen || _dialogOpen || _pickerOpen || _session.Document is null) return;
+        if (_fileWriteOpen || _dialogOpen || _pickerOpen || _printingLabels || _settingsActionPending ||
+            _openGate.IsBusy || _closeDialogOpen || _closingApproved || _session.Document is null || _session.IsBusy) return;
+        CommitPendingParameterInputs();
+        if (_session.ValidationErrors.Count > 0) { Refresh(); return; }
+        var document = _session.Document;
+        var revision = _session.Revision;
         _fileWriteOpen = true; QueueRefresh();
         try
         {
             var batch = await _session.GenerateBatchAsync();
+            if (!batch.Succeeded || batch.Programs.IsDefaultOrEmpty)
+            {
+                var errorMessage = string.Join("；", batch.Diagnostics
+                    .Where(d => d.Severity == DiagnosticSeverity.Error)
+                    .Select(d => d.Message)
+                    .Distinct());
+                ShowNotice("批量导出失败", string.IsNullOrWhiteSpace(errorMessage) ? "未能生成有效的批量 NC 程序。" : errorMessage, InfoBarSeverity.Error);
+                return;
+            }
             var directory = _session.Store.NcDirectory;
             var existing = batch.Programs.Select(p => Path.Combine(directory, p.SuggestedFileName)).Where(File.Exists).ToArray();
             if (existing.Length > 0)
@@ -931,7 +1087,12 @@ public sealed partial class MainWindow : Window
                     string.Join(Environment.NewLine, existing), "覆盖全部", "取消");
                 if (decision != ContentDialogResult.Primary) return;
             }
-            var paths = BatchNcGenerator.Write(directory, batch);
+            if (_closingApproved || !ReferenceEquals(_session.Document, document) || _session.Revision != revision)
+            {
+                ShowNotice("批量导出已取消", "当前图纸或参数已变化，请重新导出。", InfoBarSeverity.Warning);
+                return;
+            }
+            var paths = await Task.Run(() => BatchNcGenerator.Write(directory, batch));
             ShowNotice("批量 NC 已导出", string.Join(Environment.NewLine, paths), InfoBarSeverity.Success);
         }
         catch (OperationCanceledException) { }
@@ -941,20 +1102,39 @@ public sealed partial class MainWindow : Window
     private void CopyNc_Click(object sender, RoutedEventArgs e)
     {
         if (!_session.CanCopy) return;
-        var data = new DataPackage(); data.SetText(_session.NcCode); Clipboard.SetContent(data);
-        ShowNotice("已复制 NC", $"共 {_session.NcLines.Count} 行", InfoBarSeverity.Success);
+        try
+        {
+            var code = _session.NcCode;
+            var data = new DataPackage();
+            data.SetText(code);
+            Clipboard.SetContent(data);
+            ShowNotice("已复制 NC", $"共 {NumberInputNormalizer.CountCodeLines(code)} 行", InfoBarSeverity.Success);
+        }
+        catch (Exception error)
+        {
+            ShowNotice("无法复制 NC", $"剪贴板暂时不可用，请稍后重试。（{error.Message}）", InfoBarSeverity.Error);
+        }
     }
     private void RecentMenu_Opening(object sender, object e)
     {
-        RecentMenu.Items.Clear();
-        foreach (var path in _session.Store.RecentTasks)
+        try
         {
-            var item = new MenuFlyoutItem { Text = Path.GetFileName(path), Tag = path };
-            ToolTipService.SetToolTip(item, path);
-            item.Click += async (_, _) => await OpenPathAsync(path);
-            RecentMenu.Items.Add(item);
+            RecentMenu.Items.Clear();
+            foreach (var path in _session.Store.RecentTasks)
+            {
+                var item = new MenuFlyoutItem { Text = Path.GetFileName(path), Tag = path };
+                ToolTipService.SetToolTip(item, path);
+                item.Click += async (_, _) =>
+                {
+                    try { await OpenPathAsync(path); }
+                    catch (OperationCanceledException) { }
+                    catch (Exception openError) { ShowNotice("文件未打开", openError.Message, InfoBarSeverity.Error); }
+                };
+                RecentMenu.Items.Add(item);
+            }
+            if (RecentMenu.Items.Count == 0) RecentMenu.Items.Add(new MenuFlyoutItem { Text = "暂无最近任务", IsEnabled = false });
         }
-        if (RecentMenu.Items.Count == 0) RecentMenu.Items.Add(new MenuFlyoutItem { Text = "暂无最近任务", IsEnabled = false });
+        catch (Exception error) { ShowNotice("无法加载最近任务", error.Message, InfoBarSeverity.Error); }
     }
     private void LeftResize_DragDelta(object sender, DragDeltaEventArgs e)
     {
@@ -1029,8 +1209,9 @@ public sealed partial class MainWindow : Window
     {
         if (_closingApproved) return;
         args.Cancel = true;
-        if (_fileWriteOpen || _pickerOpen || _dialogOpen) return;
+        if (_fileWriteOpen || _pickerOpen || _dialogOpen || _printingLabels || _settingsActionPending || _openGate.IsBusy) return;
         if (_closeDialogOpen) return;
+        CommitPendingParameterInputs();
         _closeDialogOpen = true;
         try
         {

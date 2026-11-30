@@ -1,6 +1,7 @@
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
@@ -13,7 +14,7 @@ public sealed partial class MainWindow
     private InputNonClientPointerSource? _titleBarInput;
     private XamlRoot? _titleBarXamlRoot;
     private TitleBarRegions? _titleBarRegions;
-    private bool _titleBarClosed;
+    private bool _titleBarClosed, _titleBarUpdateQueued;
 
     private void InitializeTitleBar()
     {
@@ -22,12 +23,18 @@ public sealed partial class MainWindow
         // SetTitleBar(UIElement) also owns the caption rectangles. Use a single
         // explicit region owner so XAML layout cannot replace these drag regions.
         ShellHeader.Loaded += TitleBar_Loaded;
-        ShellHeader.LayoutUpdated += TitleBar_LayoutUpdated;
+        ShellHeader.SizeChanged += TitleBar_SizeChanged;
+        HeaderToolbar.SizeChanged += TitleBar_SizeChanged;
+        MainCommands.SizeChanged += TitleBar_SizeChanged;
+        MainCommands.DynamicOverflowItemsChanging += MainCommands_DynamicOverflowItemsChanging;
         Closed += (_, _) =>
         {
             _titleBarClosed = true;
             ShellHeader.Loaded -= TitleBar_Loaded;
-            ShellHeader.LayoutUpdated -= TitleBar_LayoutUpdated;
+            ShellHeader.SizeChanged -= TitleBar_SizeChanged;
+            HeaderToolbar.SizeChanged -= TitleBar_SizeChanged;
+            MainCommands.SizeChanged -= TitleBar_SizeChanged;
+            MainCommands.DynamicOverflowItemsChanging -= MainCommands_DynamicOverflowItemsChanging;
             if (_titleBarXamlRoot is not null) _titleBarXamlRoot.Changed -= TitleBarRoot_Changed;
         };
     }
@@ -40,14 +47,33 @@ public sealed partial class MainWindow
         UpdateTitleBarRegions();
     }
 
-    private void TitleBar_LayoutUpdated(object? sender, object args) => UpdateTitleBarRegions();
-    private void TitleBarRoot_Changed(XamlRoot sender, XamlRootChangedEventArgs args) => UpdateTitleBarRegions();
+    private void TitleBar_SizeChanged(object sender, SizeChangedEventArgs args) => ScheduleTitleBarRegionsUpdate();
+    private void MainCommands_DynamicOverflowItemsChanging(CommandBar sender, DynamicOverflowItemsChangingEventArgs args) => ScheduleTitleBarRegionsUpdate();
+    private void TitleBarRoot_Changed(XamlRoot sender, XamlRootChangedEventArgs args) => ScheduleTitleBarRegionsUpdate();
+
+    private void ScheduleTitleBarRegionsUpdate()
+    {
+        if (_titleBarClosed || _titleBarUpdateQueued || !ShellHeader.IsLoaded) return;
+        _titleBarUpdateQueued = true;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            _titleBarUpdateQueued = false;
+            UpdateTitleBarRegions();
+        });
+    }
 
     private void UpdateHeaderCommandWidth()
     {
         var width = Root.ActualWidth;
+        if (!double.IsFinite(width) || width <= 0) return;
+        TitleBar.MinWidth = width < 580 ? 36 : 108;
         var reserved = ShellHeader.Padding.Left + ShellHeader.Padding.Right + ShellHeader.ColumnSpacing;
-        HeaderToolbar.Width = Math.Clamp(width - reserved - (width < 900 ? 108 : 250), 110, 580);
+        var targetWidth = TitleBarRegionGeometry.ComputeHeaderCommandWidth(width, reserved);
+        if (double.IsNaN(HeaderToolbar.Width) || Math.Abs(HeaderToolbar.Width - targetWidth) > 0.5)
+        {
+            HeaderToolbar.Width = targetWidth;
+            ScheduleTitleBarRegionsUpdate();
+        }
     }
 
     private void UpdateTitleBarRegions()
@@ -63,6 +89,7 @@ public sealed partial class MainWindow
         {
             ShellHeader.Padding = padding;
             UpdateHeaderCommandWidth();
+            ScheduleTitleBarRegionsUpdate();
             return; // Wait for the new padding and command positions to be arranged.
         }
 

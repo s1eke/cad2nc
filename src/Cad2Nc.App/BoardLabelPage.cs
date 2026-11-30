@@ -1,5 +1,3 @@
-using System.Globalization;
-using System.Text;
 using Cad2Nc.Application;
 using Cad2Nc.Core;
 using Microsoft.UI;
@@ -18,17 +16,26 @@ namespace Cad2Nc.App;
 /// <summary>60×40 mm thermal-label visual shared by preview and PrintDocument.</summary>
 internal static class BoardLabelPage
 {
+    // 60×40 mm at 96 DIP/in = 226.77 × 151.18 DIP.
+    // Border (2) + Padding (10) leaves 214.77 × 139.18 DIP inner area.
+    // Middle grid has ColumnSpacing 4×2 = 8 DIP, leaving 206.77 DIP across 3 columns:
+    // Col 0 (66) + Col 1 (1* ≈ 76.77) + Col 2 (64) = 206.77 DIP.
     private const double WidthDip = 60 / 25.4 * 96;
     private const double HeightDip = 40 / 25.4 * 96;
+    private const double IdentityColumnWidth = 66;
+    private const double QrColumnWidth = 64;
+    private const double DiagramWidth = 74;
+    private const double DiagramHeight = 92;
 
     public static async Task<Grid> CreateAsync(BoardLabelInfo label)
     {
+        var blackBrush = new SolidColorBrush(Colors.Black);
         var root = new Grid
         {
             Width = WidthDip,
             Height = HeightDip,
             Background = new SolidColorBrush(Colors.White),
-            BorderBrush = new SolidColorBrush(Colors.Black),
+            BorderBrush = blackBrush,
             BorderThickness = new Thickness(1),
             Padding = new Thickness(5)
         };
@@ -40,15 +47,15 @@ internal static class BoardLabelPage
             Text = "CAD2NC · 订单标签",
             FontSize = 8,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Colors.Black),
+            Foreground = blackBrush,
             VerticalAlignment = VerticalAlignment.Center
         };
         root.Children.Add(header);
 
         var middle = new Grid { ColumnSpacing = 4 };
-        middle.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(62) });
+        middle.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(IdentityColumnWidth) });
         middle.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        middle.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(66) });
+        middle.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(QrColumnWidth) });
 
         var identity = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
         identity.Children.Add(new TextBlock
@@ -56,21 +63,22 @@ internal static class BoardLabelPage
             Text = $"订单：{Trim(label.OrderName, 14)}",
             FontSize = 7,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Colors.Black),
+            Foreground = blackBrush,
             TextTrimming = TextTrimming.CharacterEllipsis
         });
         identity.Children.Add(new TextBlock
         {
             Text = $"板号 {label.BoardId}",
-            FontSize = label.BoardId.Length > 5 ? 13 : 19,
+            FontSize = BoardIdFontSize(label.BoardId),
             FontWeight = Microsoft.UI.Text.FontWeights.Bold,
-            Foreground = new SolidColorBrush(Colors.Black)
+            Foreground = blackBrush,
+            TextTrimming = TextTrimming.CharacterEllipsis
         });
         identity.Children.Add(new TextBlock
         {
             Text = $"第 {label.Index:00} 块 / 共 {label.Total:00} 块",
             FontSize = 6.5,
-            Foreground = new SolidColorBrush(Colors.Black),
+            Foreground = blackBrush,
             TextWrapping = TextWrapping.Wrap
         });
         identity.Children.Add(new TextBlock
@@ -78,19 +86,29 @@ internal static class BoardLabelPage
             Text = $"板材 {label.BoardWidth:0.#}×{label.BoardHeight:0.#} mm",
             Margin = new Thickness(0, 2, 0, 0),
             FontSize = 5.8,
-            Foreground = new SolidColorBrush(Colors.Black)
+            Foreground = blackBrush,
+            TextTrimming = TextTrimming.CharacterEllipsis
         });
         identity.Children.Add(new TextBlock
         {
             Text = "● 定位点见轮廓图",
             FontSize = 5.8,
-            Foreground = new SolidColorBrush(Colors.Black)
+            Foreground = blackBrush,
+            TextTrimming = TextTrimming.CharacterEllipsis
         });
         Grid.SetColumn(identity, 0);
         middle.Children.Add(identity);
 
-        var diagram = new Canvas { Width = 88, Height = 94, Background = new SolidColorBrush(Color.FromArgb(255, 248, 249, 250)) };
-        DrawDiagram(diagram, label);
+        var diagram = new Canvas
+        {
+            Width = DiagramWidth,
+            Height = DiagramHeight,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = new SolidColorBrush(Color.FromArgb(255, 248, 249, 250)),
+            Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, DiagramWidth, DiagramHeight) }
+        };
+        DrawDiagram(diagram, label, blackBrush);
         Grid.SetColumn(diagram, 1);
         middle.Children.Add(diagram);
 
@@ -103,7 +121,7 @@ internal static class BoardLabelPage
             Text = "扫码核对订单",
             FontSize = 5.5,
             HorizontalAlignment = HorizontalAlignment.Center,
-            Foreground = new SolidColorBrush(Colors.Black)
+            Foreground = blackBrush
         });
         Grid.SetColumn(qrPanel, 2);
         middle.Children.Add(qrPanel);
@@ -112,7 +130,15 @@ internal static class BoardLabelPage
         return root;
     }
 
-    private static void DrawDiagram(Canvas canvas, BoardLabelInfo label)
+    private static double BoardIdFontSize(string boardId) => boardId.Length switch
+    {
+        <= 2 => 14,
+        <= 4 => 12,
+        <= 6 => 10,
+        _ => 8.5
+    };
+
+    private static void DrawDiagram(Canvas canvas, BoardLabelInfo label, SolidColorBrush blackBrush)
     {
         var bounds = label.BoardBounds;
         var width = Math.Max(1e-6, bounds.Width);
@@ -137,7 +163,7 @@ internal static class BoardLabelPage
             canvas.Children.Add(new XamlPath
             {
                 Data = geometry,
-                Stroke = new SolidColorBrush(Colors.Black),
+                Stroke = blackBrush,
                 StrokeThickness = path.IsStock ? 1.3 : path.IsHighlighted ? 1.8 : .7,
                 Opacity = path.IsStock || path.IsHighlighted ? 1 : .38
             });
@@ -146,11 +172,11 @@ internal static class BoardLabelPage
         // Mark the physical orientation point without adding machining jargon.
         var originX = offsetX + (label.Origin.X - bounds.MinX) * scale;
         var originY = offsetY + (bounds.MaxY - label.Origin.Y) * scale;
-        var marker = new Microsoft.UI.Xaml.Shapes.Ellipse
+        var marker = new Ellipse
         {
             Width = 4,
             Height = 4,
-            Fill = new SolidColorBrush(Colors.Black)
+            Fill = blackBrush
         };
         Canvas.SetLeft(marker, Math.Clamp(originX - 2, 0, canvas.Width - 4));
         Canvas.SetTop(marker, Math.Clamp(originY - 2, 0, canvas.Height - 4));
@@ -165,7 +191,8 @@ internal static class BoardLabelPage
     {
         using var generator = new QRCodeGenerator();
         using var data = generator.CreateQrCode(payload, QRCodeGenerator.ECCLevel.M);
-        var bytes = new PngByteQRCode(data).GetGraphic(5, drawQuietZones: true);
+        using var qrCode = new PngByteQRCode(data);
+        var bytes = qrCode.GetGraphic(5, drawQuietZones: true);
         using var stream = new InMemoryRandomAccessStream();
         using var writer = new DataWriter(stream);
         writer.WriteBytes(bytes);
@@ -178,5 +205,4 @@ internal static class BoardLabelPage
     }
 
     private static string Trim(string value, int max) => value.Length <= max ? value : value[..Math.Max(0, max - 1)] + "…";
-
 }

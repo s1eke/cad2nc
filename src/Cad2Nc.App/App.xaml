@@ -8,7 +8,6 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
-            <local:CutSideIndexConverter x:Key="CutSideIndexConverter" />
             <local:CutSideLabelConverter x:Key="CutSideLabelConverter" />
             <local:StockLabelConverter x:Key="StockLabelConverter" />
             <local:DiagnosticSeverityConverter x:Key="DiagnosticSeverityConverter" />

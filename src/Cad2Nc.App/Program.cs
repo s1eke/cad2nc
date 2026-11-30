@@ -34,7 +34,6 @@ internal static class Program
             var activation = current.GetActivatedEventArgs();
             // Subscribe before exposing the key, so an immediate second launch cannot be lost.
             current.Activated += OnActivated;
-            QueueActivation(FileOpenRequest.FromPaths(args, allowTask: true));
             var target = AppInstance.FindOrRegisterForKey(GuiInstanceKey);
             ownsKey = target.IsCurrent;
             if (!ownsKey)
@@ -43,10 +42,14 @@ internal static class Program
                 return 0;
             }
 
+            // Only the owning GUI instance parses startup file paths and checks existence.
+            QueueActivation(FileOpenRequest.FromPaths(args, allowTask: true));
+
             // Inno Setup checks existence of this mutex while this GUI process is alive.
             installMutex = new Mutex(false, InstallMutexName);
             // Match the installed shortcuts so pinned taskbar entries group with this window.
-            Marshal.ThrowExceptionForHR(SetCurrentProcessExplicitAppUserModelID("CAD2NC.Desktop"));
+            // Best-effort: failure in restricted environments must not abort startup.
+            _ = SetCurrentProcessExplicitAppUserModelID("CAD2NC.Desktop");
             Microsoft.UI.Xaml.Application.Start(p =>
             {
                 var context = new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread());
@@ -62,7 +65,7 @@ internal static class Program
         }
         finally
         {
-            lock (ActivationSync) { window = null; dispatcher = null; PendingActivations.Clear(); }
+            lock (ActivationSync) { window = null; dispatcher = null; drainQueued = false; PendingActivations.Clear(); }
             if (current is not null)
             {
                 current.Activated -= OnActivated;
@@ -75,12 +78,18 @@ internal static class Program
     internal static void AttachWindow(MainWindow mainWindow)
     {
         // Called on the UI thread before Activate, retaining the initial request until Loaded.
+        // Release ActivationSync before invoking HandleActivation so activation handling
+        // can never deadlock against OnActivated/QueueActivation.
+        List<FileOpenRequest> initial;
         lock (ActivationSync)
         {
             window = mainWindow;
             dispatcher = mainWindow.DispatcherQueue;
-            while (PendingActivations.TryDequeue(out var request)) mainWindow.HandleActivation(request);
+            initial = new List<FileOpenRequest>(PendingActivations.Count);
+            while (PendingActivations.TryDequeue(out var request)) initial.Add(request);
         }
+        foreach (var request in initial)
+            mainWindow.HandleActivation(request);
     }
 
     private static void OnActivated(object? sender, AppActivationArguments args)

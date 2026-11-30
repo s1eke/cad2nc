@@ -22,6 +22,7 @@ public sealed partial class MainWindow
 
     private void ApplyNamedConfiguration(ParameterPreset preset)
     {
+        _pendingNumberBoxCommits.Clear();
         _invalidNumberFields.Clear();
         SetConfigurationSource(preset.Name, preset.Config);
         _session.ApplyPreset(preset.Config);
@@ -42,7 +43,7 @@ public sealed partial class MainWindow
 
     private void FollowTool_Changed(object sender, RoutedEventArgs e)
     {
-        if (_syncing || _numberBoxes is null) return;
+        if (_syncing || ConfigurationActionBlocked || _numberBoxes is null) return;
         _followTool = FollowToolCheck.IsChecked == true;
         if (_followTool)
         {
@@ -54,7 +55,11 @@ public sealed partial class MainWindow
         QueueRefresh();
     }
 
-    private bool ConfigurationActionBlocked => _fileWriteOpen || _dialogOpen || _pickerOpen || _openGate.IsBusy || _closeDialogOpen || _session.IsBusy;
+    private bool IsConfigurationEditBlocked(bool ignoreSettingsPending = false) =>
+        _fileWriteOpen || _dialogOpen || _pickerOpen || _openGate.IsBusy || _closeDialogOpen ||
+        _printingLabels || (!ignoreSettingsPending && _settingsActionPending) || _session.IsBusy;
+
+    private bool ConfigurationActionBlocked => IsConfigurationEditBlocked();
     private bool HasReusableConfigurationErrors => _session.Config.GetValidationErrors().Count > 0 ||
         _session.ValidationErrors.Keys.Any(key => key is not ("SheetContourId" or "ManualOrigin" or "ManualOriginX" or "ManualOriginY"));
 
@@ -93,14 +98,15 @@ public sealed partial class MainWindow
             : "加工遍数待修正";
     }
 
-    private async Task ImportConfigAsync()
+    private async Task ImportConfigAsync(bool fromSettingsAction = false)
     {
-        if (ConfigurationActionBlocked) return;
+        if (IsConfigurationEditBlocked(ignoreSettingsPending: fromSettingsAction) || _closingApproved) return;
         var path = await PickOpenAsync(".json");
-        if (path is null) return;
+        if (path is null || _closingApproved) return;
         try
         {
-            var preset = ParameterConfigurationStorage.Read(path);
+            var preset = await Task.Run(() => ParameterConfigurationStorage.Read(path));
+            if (_closingApproved || _dialogOpen || IsConfigurationEditBlocked(ignoreSettingsPending: fromSettingsAction)) return;
             var revision = _session.Revision;
             var dialog = new ContentDialog
             {
@@ -112,7 +118,7 @@ public sealed partial class MainWindow
             ContentDialogResult result;
             try { result = await dialog.ShowAsync(); }
             finally { _dialogOpen = false; }
-            if (result != ContentDialogResult.Primary) return;
+            if (result != ContentDialogResult.Primary || _closingApproved) return;
             if (_session.Revision != revision) { ShowNotice("参数尚未应用", "当前任务已变化，请重新导入并核对。", InfoBarSeverity.Warning); return; }
             ApplyNamedConfiguration(preset);
             ShowNotice("参数配置已应用", "可使用撤销恢复；需要复用时可在设置中导出参数。", InfoBarSeverity.Success);
@@ -120,9 +126,10 @@ public sealed partial class MainWindow
         catch (Exception error) { ShowNotice("配置未导入", error.Message, InfoBarSeverity.Error); }
     }
 
-    private async Task ExportConfigAsync()
+    private async Task ExportConfigAsync(bool fromSettingsAction = false)
     {
-        if (ConfigurationActionBlocked) return;
+        if (IsConfigurationEditBlocked(ignoreSettingsPending: fromSettingsAction) || _closingApproved) return;
+        CommitPendingParameterInputs();
         if (HasReusableConfigurationErrors) { ShowNotice("参数仍有错误", "修正参数后再导出配置。", InfoBarSeverity.Warning); return; }
         var config = _session.Config;
         var name = config == _configurationBaseline ? _configurationName : "自定义加工参数";
@@ -141,7 +148,7 @@ public sealed partial class MainWindow
                     selected = (await picker.PickSaveFileAsync())?.Path;
                 }
                 finally { _pickerOpen = false; }
-                if (selected is null) return;
+                if (selected is null || _closingApproved) return;
                 var path = ParameterConfigurationStorage.NormalizePath(selected);
                 if (path.Equals(_session.TaskPath, StringComparison.OrdinalIgnoreCase) || path.Equals(_session.SourcePath, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("参数配置不能覆盖当前加工任务或源图纸，请选择其它文件名。");
@@ -149,11 +156,16 @@ public sealed partial class MainWindow
                 {
                     var result = await ShowDialogAsync("配置文件已存在", path, "覆盖", "取消", "另存为…");
                     if (result == ContentDialogResult.Secondary) continue;
-                    if (result != ContentDialogResult.Primary) return;
+                    if (result != ContentDialogResult.Primary || _closingApproved) return;
                 }
-                path = ParameterConfigurationStorage.Save(path, name, config);
+                path = await Task.Run(() => ParameterConfigurationStorage.Save(path, name, config));
                 ShowNotice("参数配置已导出", path, InfoBarSeverity.Success);
-                var open = new Button { Content = "打开文件夹" }; open.Click += async (_, _) => await OpenDirectoryAsync(Path.GetDirectoryName(path)!);
+                var open = new Button { Content = "打开文件夹" };
+                open.Click += async (_, _) =>
+                {
+                    try { await OpenDirectoryAsync(Path.GetDirectoryName(path)!); }
+                    catch (Exception openError) { ShowNotice("无法打开文件夹", openError.Message, InfoBarSeverity.Error); }
+                };
                 Notice.ActionButton = open;
                 return;
             }

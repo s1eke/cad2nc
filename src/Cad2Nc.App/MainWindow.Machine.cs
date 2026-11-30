@@ -56,7 +56,6 @@ public sealed partial class MainWindow
         }
         var selected = SheetContourBox.Items.OfType<SheetChoice>().FirstOrDefault(x => x.Id == _session.Workpiece.SheetContourId);
         SheetContourBox.SelectedItem = selected ?? SheetContourBox.Items.OfType<SheetChoice>().FirstOrDefault();
-        SheetContourBox.IsEnabled = _session.Document is not null;
         WorkpieceOriginText.Text = CurrentOriginDescription();
         DepthReferenceText.Text = c.Machining.ZReference == ZReference.WorkpieceBottom
             ? $"板底 Z0 · 板面 Z{c.SurfaceZ:0.###}；目标 Z 是绝对工件坐标。"

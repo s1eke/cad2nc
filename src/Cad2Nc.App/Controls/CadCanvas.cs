@@ -1,8 +1,11 @@
+using System.Globalization;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Cad2Nc.Core;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.Text;
+using Microsoft.Graphics.Canvas.UI;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -68,6 +71,9 @@ public sealed class CadCanvas : UserControl
     /// <summary>Presentation state is independent of geometry identity and the workbench phase.</summary>
     public bool IsPlanStale { get => _isPlanStale; set { if (_isPlanStale == value) return; _isPlanStale = value; InvalidateScene(); } }
 
+    private const VirtualKey KeyOemPlus = (VirtualKey)0xBB;
+    private const VirtualKey KeyOemMinus = (VirtualKey)0xBD;
+
     public CadCanvas()
     {
         IsTabStop = true;
@@ -75,17 +81,22 @@ public sealed class CadCanvas : UserControl
         Content = _canvas;
         _canvas.ClearColor = CanvasBackground;
         // Win2D raises CreateResources again after device loss and DPI changes.
-        _canvas.CreateResources += (_, _) => ReleaseDrawingCaches();
+        _canvas.CreateResources += Canvas_CreateResources;
         _canvas.Draw += Draw;
-        _canvas.SizeChanged += (_, _) => { if (_pendingFit) FitToContent(); else InvalidateScene(true); };
-        Unloaded += (_, _) => ReleaseDrawingCaches();
+        _canvas.SizeChanged += Canvas_SizeChanged;
+        Unloaded += CadCanvas_Unloaded;
         _canvas.PointerWheelChanged += Wheel;
         _canvas.PointerPressed += Pressed;
         _canvas.PointerMoved += Moved;
         _canvas.PointerReleased += Released;
-        _canvas.PointerCaptureLost += (_, _) => _dragging = false;
+        _canvas.PointerCaptureLost += Canvas_PointerCaptureLost;
         KeyDown += Keyboard;
     }
+
+    private void Canvas_CreateResources(CanvasControl sender, CanvasCreateResourcesEventArgs args) => ReleaseDrawingCaches();
+    private void Canvas_SizeChanged(object sender, SizeChangedEventArgs e) { if (_pendingFit) FitToContent(); else InvalidateScene(true); }
+    private void Canvas_PointerCaptureLost(object sender, PointerRoutedEventArgs e) => _dragging = false;
+    private void CadCanvas_Unloaded(object sender, RoutedEventArgs e) => ReleaseDrawingCaches();
 
     public void SetScene(IReadOnlyList<ScenePath> paths, bool fit = false)
     {
@@ -209,31 +220,61 @@ public sealed class CadCanvas : UserControl
         _ => true
     };
 
+    private static CanvasRenderTarget? TryCreateRenderTarget(CanvasControl sender, float width, float height, float dpi)
+    {
+        if (!float.IsFinite(width) || !float.IsFinite(height) || !float.IsFinite(dpi) || width <= 0 || height <= 0 || dpi <= 0)
+            return null;
+        try
+        {
+            return new CanvasRenderTarget(sender, width, height, dpi);
+        }
+        catch (Exception error) when (error is COMException or OutOfMemoryException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
     private void Draw(CanvasControl sender, CanvasDrawEventArgs args)
     {
         if (_released || _canvas.ActualWidth <= 0 || _canvas.ActualHeight <= 0) return;
-        if (_staticImage is null || _travelledImage is null || _cacheWidth != _canvas.ActualWidth ||
-            _cacheHeight != _canvas.ActualHeight || _cacheDpi != sender.Dpi)
+        if (_cacheWidth != _canvas.ActualWidth || _cacheHeight != _canvas.ActualHeight || _cacheDpi != sender.Dpi)
         {
             ReleaseDrawingCaches();
             _cacheWidth = _canvas.ActualWidth; _cacheHeight = _canvas.ActualHeight; _cacheDpi = sender.Dpi;
-            _staticImage = new CanvasRenderTarget(sender, (float)_cacheWidth, (float)_cacheHeight, _cacheDpi);
-            _travelledImage = new CanvasRenderTarget(sender, (float)_cacheWidth, (float)_cacheHeight, _cacheDpi);
         }
-        if (_staticDirty)
-        {
-            using var background = _staticImage.CreateDrawingSession();
-            background.Clear(CanvasBackground);
-            DrawStatic(background);
-            _staticDirty = false;
-        }
-        UpdateTravelledImage();
+        _staticImage ??= TryCreateRenderTarget(sender, (float)_cacheWidth, (float)_cacheHeight, _cacheDpi);
         var ds = args.DrawingSession;
-        ds.DrawImage(_staticImage);
+        if (_staticImage is not null)
+        {
+            if (_staticDirty)
+            {
+                using var background = _staticImage.CreateDrawingSession();
+                background.Clear(CanvasBackground);
+                DrawStatic(background);
+                _staticDirty = false;
+            }
+            ds.DrawImage(_staticImage);
+        }
+        else
+        {
+            ds.Clear(CanvasBackground);
+            DrawStatic(ds);
+        }
         if (_playbackFrame is not null)
         {
-            ds.DrawImage(_travelledImage);
+            _travelledImage ??= TryCreateRenderTarget(sender, (float)_cacheWidth, (float)_cacheHeight, _cacheDpi);
+            if (_travelledImage is not null)
+            {
+                UpdateTravelledImage();
+                ds.DrawImage(_travelledImage);
+            }
             DrawPlayback(ds, _playbackFrame);
+        }
+        else if (_travelledImage is not null)
+        {
+            _travelledImage.Dispose();
+            _travelledImage = null;
+            ResetTravelled();
         }
     }
 
@@ -388,8 +429,10 @@ public sealed class CadCanvas : UserControl
             DrawPlaybackMotion(ds, motion, frame.MotionProgress, color, 3, motion.Kind == NcMotionKind.Rapid ? _dashed : null);
         }
         var point = PlaybackScreen(frame.Position);
-        var radius = _toolDiameter * _scale / 2;
-        if (!double.IsFinite(point.X) || !double.IsFinite(point.Y) || !double.IsFinite(radius) ||
+        var rawRadius = _toolDiameter * _scale / 2;
+        var maxRadius = Math.Min(16384d, Math.Max(_canvas.ActualWidth, _canvas.ActualHeight) * 2 + 128);
+        var radius = double.IsFinite(rawRadius) ? Math.Clamp(rawRadius, 0, maxRadius) : 0;
+        if (!double.IsFinite(point.X) || !double.IsFinite(point.Y) ||
             point.X + radius < -8 || point.X - radius > _canvas.ActualWidth + 8 ||
             point.Y + radius < -8 || point.Y - radius > _canvas.ActualHeight + 8) return;
         var center = new Vector2((float)point.X, (float)point.Y);
@@ -421,14 +464,14 @@ public sealed class CadCanvas : UserControl
             var x = startX + i * step; if (x > topRight.X - Origin.X) break;
             var sx = Screen(new ScenePoint(x + Origin.X, bottomLeft.Y)).X;
             ds.DrawLine(sx, 0, sx, (float)_canvas.ActualHeight, GridColor);
-            ds.DrawText(x.ToString("0.###"), sx + 4, 8, TextColor, _labelFormat);
+            ds.DrawText(NumberInputNormalizer.FormatGridLabel(x), sx + 4, 8, TextColor, _labelFormat);
         }
         for (var i = 0; i < 300; i++)
         {
             var y = startY + i * step; if (y > topRight.Y - Origin.Y) break;
             var sy = Screen(new ScenePoint(bottomLeft.X, y + Origin.Y)).Y;
             ds.DrawLine(0, sy, (float)_canvas.ActualWidth, sy, GridColor);
-            ds.DrawText(y.ToString("0.###"), 8, sy + 3, TextColor, _labelFormat);
+            ds.DrawText(NumberInputNormalizer.FormatGridLabel(y), 8, sy + 3, TextColor, _labelFormat);
         }
     }
 
@@ -438,7 +481,7 @@ public sealed class CadCanvas : UserControl
         if (start.X >= -20 && start.Y >= -20 && start.X <= _canvas.ActualWidth + 20 && start.Y <= _canvas.ActualHeight + 20)
         {
             ds.FillCircle(start, 3.3f, color);
-            if (path.Order > 0) ds.DrawText(path.Order.ToString(), start + new Vector2(7, -20), color, _labelFormat);
+            if (path.Order > 0) ds.DrawText(path.Order.ToString(CultureInfo.InvariantCulture), start + new Vector2(7, -20), color, _labelFormat);
         }
         var lengths = new double[path.Points.Count - 1]; var total = 0d;
         for (var i = 0; i < lengths.Length; i++) { var a = path.Points[i]; var b = path.Points[i + 1]; lengths[i] = Math.Sqrt(Math.Pow(b.X - a.X, 2) + Math.Pow(b.Y - a.Y, 2)); total += lengths[i]; }
@@ -513,27 +556,41 @@ public sealed class CadCanvas : UserControl
         CoordinateChanged?.Invoke(this, World(p.X, p.Y));
     }
     private void Released(object sender, PointerRoutedEventArgs e)
-    { _dragging = false; _canvas.ReleasePointerCapture(e.Pointer); NotifyViewport(); }
+    {
+        var wasDragging = _dragging;
+        _dragging = false;
+        _canvas.ReleasePointerCapture(e.Pointer);
+        if (wasDragging) NotifyViewport();
+    }
+
     private string? HitTest(double x, double y)
     {
-        var world = World(x, y);
-        foreach (var path in _paths.Where(p => p.HitTestInterior && p.Kind != ScenePathKind.Rapid && IsVisible(p)))
-            if (ContainsPoint(path.Points, world)) return path.Id;
-
-        var best = 9d * 9d; string? id = null;
+        // Test contour edges first so clicking parts/holes inside a motherboard
+        // selects them instead of always hitting the motherboard interior.
+        var best = 9d * 9d;
+        string? id = null;
         foreach (var path in _paths.Where(p => p.Kind != ScenePathKind.Rapid && IsVisible(p)))
         {
             for (var i = 1; i < path.Points.Count; i++)
             {
-                var a = Screen(path.Points[i - 1]); var b = Screen(path.Points[i]);
-                var dx = (double)b.X - a.X; var dy = (double)b.Y - a.Y;
+                var a = Screen(path.Points[i - 1]);
+                var b = Screen(path.Points[i]);
+                var dx = (double)b.X - a.X;
+                var dy = (double)b.Y - a.Y;
+                if (!double.IsFinite(dx) || !double.IsFinite(dy)) continue;
                 var length = dx * dx + dy * dy;
                 var t = length < 1e-20 ? 0 : Math.Clamp(((x - a.X) * dx + (y - a.Y) * dy) / length, 0, 1);
                 var distance = Math.Pow(x - a.X - t * dx, 2) + Math.Pow(y - a.Y - t * dy, 2);
                 if (distance < best) { best = distance; id = path.Id; }
             }
         }
-        return id;
+        if (id is not null) return id;
+
+        var world = World(x, y);
+        foreach (var path in _paths.Where(p => p.HitTestInterior && p.Kind != ScenePathKind.Rapid && IsVisible(p)))
+            if (ContainsPoint(path.Points, world)) return path.Id;
+
+        return null;
     }
 
     private static bool ContainsPoint(IReadOnlyList<ScenePoint> polygon, ScenePoint point)
@@ -551,24 +608,63 @@ public sealed class CadCanvas : UserControl
         }
         return inside;
     }
+
     private void Keyboard(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key == VirtualKey.F) FitToContent();
-        else if (e.Key is VirtualKey.Add or VirtualKey.GamepadRightTrigger) Zoom(_canvas.ActualWidth / 2, _canvas.ActualHeight / 2, 1.25);
-        else if (e.Key == VirtualKey.Subtract) Zoom(_canvas.ActualWidth / 2, _canvas.ActualHeight / 2, .8);
-        else if (e.Key == VirtualKey.Left) _centerX -= 40 / _scale;
-        else if (e.Key == VirtualKey.Right) _centerX += 40 / _scale;
-        else if (e.Key == VirtualKey.Up) _centerY += 40 / _scale;
-        else if (e.Key == VirtualKey.Down) _centerY -= 40 / _scale;
-        else return;
-        InvalidateScene(true); NotifyViewport(); e.Handled = true;
+        switch (e.Key)
+        {
+            case VirtualKey.F:
+                FitToContent();
+                e.Handled = true;
+                return;
+            case VirtualKey.Add:
+            case VirtualKey.GamepadRightTrigger:
+            case KeyOemPlus:
+                Zoom(_canvas.ActualWidth / 2, _canvas.ActualHeight / 2, 1.25);
+                e.Handled = true;
+                return;
+            case VirtualKey.Subtract:
+            case KeyOemMinus:
+                Zoom(_canvas.ActualWidth / 2, _canvas.ActualHeight / 2, .8);
+                e.Handled = true;
+                return;
+            case VirtualKey.Left:
+                _centerX -= 40 / _scale;
+                break;
+            case VirtualKey.Right:
+                _centerX += 40 / _scale;
+                break;
+            case VirtualKey.Up:
+                _centerY += 40 / _scale;
+                break;
+            case VirtualKey.Down:
+                _centerY -= 40 / _scale;
+                break;
+            default:
+                return;
+        }
+        InvalidateScene(true);
+        NotifyViewport();
+        e.Handled = true;
     }
 
     public void ReleaseResources()
     {
         if (_released) return;
         _released = true;
+        _canvas.CreateResources -= Canvas_CreateResources;
+        _canvas.Draw -= Draw;
+        _canvas.SizeChanged -= Canvas_SizeChanged;
+        _canvas.PointerWheelChanged -= Wheel;
+        _canvas.PointerPressed -= Pressed;
+        _canvas.PointerMoved -= Moved;
+        _canvas.PointerReleased -= Released;
+        _canvas.PointerCaptureLost -= Canvas_PointerCaptureLost;
+        Unloaded -= CadCanvas_Unloaded;
+        KeyDown -= Keyboard;
         ReleaseDrawingCaches();
-        _canvas.RemoveFromVisualTree(); _labelFormat.Dispose(); _dashed.Dispose();
+        _canvas.RemoveFromVisualTree();
+        _labelFormat.Dispose();
+        _dashed.Dispose();
     }
 }

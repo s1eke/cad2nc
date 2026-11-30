@@ -21,6 +21,7 @@ public sealed partial class MainWindow
     private bool _syncingPlayback;
     private NcPlaybackProgram? _canvasPlayback;
     private NcPreviewRow[] _ncRows = [];
+    private Brush? _activeNcBrush, _clearNcBrush;
     private int _activeNcLine = -1;
     private long _lastNcScroll;
 
@@ -70,7 +71,11 @@ public sealed partial class MainWindow
 
     private void SetNcRows(IReadOnlyList<string> lines)
     {
-        _ncRows = lines.Select((code, index) => new NcPreviewRow(code, index + 1)).ToArray();
+        _activeNcBrush ??= new SolidColorBrush(ColorHelper.FromArgb(255, 32, 77, 101));
+        _clearNcBrush ??= new SolidColorBrush(Colors.Transparent);
+        var activeBrush = _activeNcBrush;
+        var clearBrush = _clearNcBrush;
+        _ncRows = lines.Select((code, index) => new NcPreviewRow(code, index + 1, activeBrush, clearBrush)).ToArray();
         _activeNcLine = -1; NcList.ItemsSource = _ncRows;
     }
 
@@ -108,9 +113,12 @@ public sealed partial class MainWindow
             if (line >= 0 && line < _ncRows.Length)
             {
                 _ncRows[line].IsActive = true;
-                var timestamp = Environment.TickCount64;
-                if (!playback.IsPlaying || timestamp - _lastNcScroll >= 200)
-                { NcList.ScrollIntoView(_ncRows[line], ScrollIntoViewAlignment.Leading); _lastNcScroll = timestamp; }
+                if (ReviewPanel.Visibility == Visibility.Visible && ReferenceEquals(ResultTabs.SelectedItem, NcCodeTab))
+                {
+                    var timestamp = Environment.TickCount64;
+                    if (!playback.IsPlaying || timestamp - _lastNcScroll >= 200)
+                    { NcList.ScrollIntoView(_ncRows[line], ScrollIntoViewAlignment.Leading); _lastNcScroll = timestamp; }
+                }
             }
         }
         if (frame is null)
@@ -166,20 +174,19 @@ public sealed partial class MainWindow
     }
     private void PlaybackSpeed_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (_playbackTimer is null || PlaybackSpeed.SelectedIndex < 0) return;
         double[] speeds = [.25, .5, 1, 2, 5, 10];
-        _session.Playback.SetSpeed(speeds[PlaybackSpeed.SelectedIndex]);
+        var index = PlaybackSpeed.SelectedIndex;
+        if (_playbackTimer is null || index < 0 || index >= speeds.Length) return;
+        _session.Playback.SetSpeed(speeds[index]);
         UpdatePlaybackUi();
     }
 
-    public sealed class NcPreviewRow(string code, int lineNumber) : ObservableObject
+    public sealed class NcPreviewRow(string code, int lineNumber, Brush activeBrush, Brush clearBrush) : ObservableObject
     {
-        private static readonly Brush ActiveBrush = new SolidColorBrush(ColorHelper.FromArgb(255, 32, 77, 101));
-        private static readonly Brush ClearBrush = new SolidColorBrush(Colors.Transparent);
         private bool active;
         public string Code { get; } = code;
         public int LineNumber { get; } = lineNumber;
         public bool IsActive { get => active; set { if (SetProperty(ref active, value)) OnPropertyChanged(nameof(ActiveBackground)); } }
-        public Brush ActiveBackground => IsActive ? ActiveBrush : ClearBrush;
+        public Brush ActiveBackground => IsActive ? activeBrush : clearBrush;
     }
 }

@@ -5,44 +5,113 @@ using Windows.Graphics.Printing;
 
 namespace Cad2Nc.App;
 
-internal interface IBoardLabelPrinter
+internal enum BoardLabelPrintResult
 {
-    Task PrintAsync(IntPtr windowHandle, IReadOnlyList<BoardLabelInfo> labels, CancellationToken cancellationToken = default);
-    void Dispose();
+    Submitted,
+    Canceled,
+    Failed
+}
+
+internal interface IBoardLabelPrinter : IDisposable
+{
+    Task<BoardLabelPrintResult> PrintAsync(IntPtr windowHandle, IReadOnlyList<BoardLabelInfo> labels, CancellationToken cancellationToken = default);
 }
 
 /// <summary>WinUI 3 bridge for the Windows system print preview and printer dialog.</summary>
 internal sealed class WindowsBoardLabelPrinter : IBoardLabelPrinter
 {
+    private static readonly TimeSpan TaskRequestTimeout = TimeSpan.FromSeconds(5);
     private PrintDocument? _printDocument;
     private IPrintDocumentSource? _printDocumentSource;
     private PrintManager? _printManager;
+    private PrintTask? _activeTask;
+    private TaskCompletionSource<PrintTaskCompletion>? _completionSource;
+    private TaskCompletionSource<bool>? _taskCreatedSource;
     private readonly List<UIElement> _pages = [];
     private IReadOnlyList<BoardLabelInfo> _labels = [];
+    private bool _inProgress;
 
-    public async Task PrintAsync(IntPtr windowHandle, IReadOnlyList<BoardLabelInfo> labels, CancellationToken cancellationToken = default)
+    public async Task<BoardLabelPrintResult> PrintAsync(IntPtr windowHandle, IReadOnlyList<BoardLabelInfo> labels, CancellationToken cancellationToken = default)
     {
         if (labels.Count == 0) throw new ArgumentException("没有可打印的标签。", nameof(labels));
         if (!PrintManager.IsSupported()) throw new PlatformNotSupportedException("当前设备不支持 Windows 打印。");
+        if (_inProgress || _printDocument is not null) throw new InvalidOperationException("打印流程已在进行中。");
         cancellationToken.ThrowIfCancellationRequested();
-        _labels = labels;
-        _pages.Clear();
-        foreach (var label in labels)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            _pages.Add(await BoardLabelPage.CreateAsync(label));
-        }
 
-        Register(windowHandle);
+        _inProgress = true;
         try
         {
-            await Windows.Graphics.Printing.PrintManagerInterop.ShowPrintUIForWindowAsync(windowHandle);
+            var pages = new List<UIElement>(labels.Count);
+            foreach (var label in labels)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                pages.Add(await BoardLabelPage.CreateAsync(label));
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var completionSource = new TaskCompletionSource<PrintTaskCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var taskCreatedSource = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _labels = labels;
+            _pages.Clear();
+            _pages.AddRange(pages);
+            _completionSource = completionSource;
+            _taskCreatedSource = taskCreatedSource;
+
+            using var cancellationRegistration = cancellationToken.Register(() =>
+            {
+                taskCreatedSource.TrySetCanceled(cancellationToken);
+                completionSource.TrySetCanceled(cancellationToken);
+            });
+
+            Register(windowHandle);
+            try
+            {
+                var shown = await Windows.Graphics.Printing.PrintManagerInterop.ShowPrintUIForWindowAsync(windowHandle);
+                if (!shown)
+                {
+                    if (taskCreatedSource.Task.IsCompletedSuccessfully && taskCreatedSource.Task.Result)
+                        return MapCompletion(await completionSource.Task);
+                    return BoardLabelPrintResult.Failed;
+                }
+
+                // ShowPrintUIForWindowAsync resolves as soon as the Print UI opens.
+                // Wait for Windows to create the PrintTask, then await PrintTask.Completed
+                // before unregistering PrintDocument and PrintManager handlers.
+                if (!taskCreatedSource.Task.IsCompleted)
+                {
+                    var winner = await Task.WhenAny(taskCreatedSource.Task, Task.Delay(TaskRequestTimeout, cancellationToken));
+                    if (winner != taskCreatedSource.Task)
+                        return BoardLabelPrintResult.Canceled;
+                }
+
+                var created = await taskCreatedSource.Task;
+                if (!created)
+                {
+                    if (completionSource.Task.IsFaulted)
+                        await completionSource.Task;
+                    return BoardLabelPrintResult.Failed;
+                }
+
+                var completion = await completionSource.Task;
+                return MapCompletion(completion);
+            }
+            finally
+            {
+                Unregister();
+            }
         }
         finally
         {
-            Unregister();
+            _inProgress = false;
         }
     }
+
+    internal static BoardLabelPrintResult MapCompletion(PrintTaskCompletion completion) => completion switch
+    {
+        PrintTaskCompletion.Submitted => BoardLabelPrintResult.Submitted,
+        PrintTaskCompletion.Canceled or PrintTaskCompletion.Abandoned => BoardLabelPrintResult.Canceled,
+        _ => BoardLabelPrintResult.Failed
+    };
 
     private void Register(IntPtr windowHandle)
     {
@@ -58,6 +127,13 @@ internal sealed class WindowsBoardLabelPrinter : IBoardLabelPrinter
 
     private void Unregister()
     {
+        var activeTask = Interlocked.Exchange(ref _activeTask, null);
+        if (activeTask is not null) activeTask.Completed -= PrintTask_Completed;
+        var taskCreated = Interlocked.Exchange(ref _taskCreatedSource, null);
+        taskCreated?.TrySetCanceled();
+        var completion = Interlocked.Exchange(ref _completionSource, null);
+        completion?.TrySetCanceled();
+
         if (_printDocument is not null)
         {
             _printDocument.Paginate -= Paginate;
@@ -76,10 +152,31 @@ internal sealed class WindowsBoardLabelPrinter : IBoardLabelPrinter
 
     private void PrintTaskRequested(PrintManager sender, PrintTaskRequestedEventArgs args)
     {
-        if (_printDocumentSource is null) return;
+        var source = _printDocumentSource;
+        var completionSource = _completionSource;
+        var taskCreatedSource = _taskCreatedSource;
+        if (source is null || completionSource is null || taskCreatedSource is null) return;
         var title = _labels.Count == 1 ? $"CAD2NC 标签 · {_labels[0].BoardId}" : $"CAD2NC 标签 · {_labels.Count} 张";
-        var task = args.Request.CreatePrintTask(title, request => request.SetSource(_printDocumentSource));
-        task.Completed += (_, _) => { };
+        try
+        {
+            var task = args.Request.CreatePrintTask(title, request => request.SetSource(source));
+            var previous = Interlocked.Exchange(ref _activeTask, task);
+            if (previous is not null) previous.Completed -= PrintTask_Completed;
+            task.Completed += PrintTask_Completed;
+            taskCreatedSource.TrySetResult(true);
+        }
+        catch (Exception error)
+        {
+            taskCreatedSource.TrySetResult(false);
+            completionSource.TrySetException(error);
+        }
+    }
+
+    private void PrintTask_Completed(PrintTask sender, PrintTaskCompletedEventArgs args)
+    {
+        sender.Completed -= PrintTask_Completed;
+        Interlocked.CompareExchange(ref _activeTask, null, sender);
+        _completionSource?.TrySetResult(args.Completion);
     }
 
     private void Paginate(object sender, PaginateEventArgs e)
