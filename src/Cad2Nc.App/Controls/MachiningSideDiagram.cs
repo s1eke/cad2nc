@@ -22,6 +22,65 @@ public sealed class MachiningSideDiagram : UserControl
     private const double ContourRadius = 25;
     private const double HatchStep = 7.0;
 
+    private sealed class Palette
+    {
+        public required SolidColorBrush FrameBackground { get; init; }
+        public required SolidColorBrush FrameBorder { get; init; }
+        public required SolidColorBrush Material { get; init; }
+        public required SolidColorBrush Hatch { get; init; }
+        public required SolidColorBrush PlateRule { get; init; }
+        public required SolidColorBrush Edge { get; init; }
+        public required SolidColorBrush Tool { get; init; }
+        public required SolidColorBrush SignalFill { get; init; }
+        public required SolidColorBrush SignalSolid { get; init; }
+        public required SolidColorBrush InkDark { get; init; }
+        public required SolidColorBrush CutterStroke { get; init; }
+    }
+
+    [ThreadStatic]
+    private static Palette? s_lightPalette;
+    [ThreadStatic]
+    private static Palette? s_darkPalette;
+
+    private static Palette GetPalette(bool dark)
+    {
+        ref var slot = ref (dark ? ref s_darkPalette : ref s_lightPalette);
+        if (slot is not null)
+            return slot;
+
+        var signalSolid = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xFA, 0x00));
+        var inkDark = new SolidColorBrush(Color.FromArgb(0xFF, 0x16, 0x16, 0x16));
+        slot = new Palette
+        {
+            FrameBackground = new SolidColorBrush(dark
+                ? Color.FromArgb(0xFF, 0x19, 0x19, 0x19)
+                : Color.FromArgb(0xFF, 0xF4, 0xF4, 0xF2)),
+            FrameBorder = new SolidColorBrush(dark
+                ? Color.FromArgb(0xFF, 0x35, 0x35, 0x35)
+                : Color.FromArgb(0xFF, 0xD9, 0xD9, 0xD6)),
+            Material = new SolidColorBrush(dark
+                ? Color.FromArgb(0xFF, 0x2E, 0x2E, 0x2E)
+                : Color.FromArgb(0xFF, 0xE4, 0xE4, 0xE0)),
+            Hatch = new SolidColorBrush(dark
+                ? Color.FromArgb(0x2E, 0xED, 0xED, 0xED)
+                : Color.FromArgb(0x2E, 0x16, 0x16, 0x16)),
+            PlateRule = new SolidColorBrush(dark
+                ? Color.FromArgb(0xFF, 0x52, 0x52, 0x52)
+                : Color.FromArgb(0xFF, 0x8A, 0x8A, 0x86)),
+            Edge = new SolidColorBrush(dark
+                ? Color.FromArgb(0xFF, 0x34, 0xD3, 0x99)
+                : Color.FromArgb(0xFF, 0x0F, 0x8A, 0x5F)),
+            Tool = new SolidColorBrush(dark
+                ? Color.FromArgb(0xFF, 0x38, 0xBD, 0xF8)
+                : Color.FromArgb(0xFF, 0x02, 0x84, 0xC7)),
+            SignalFill = new SolidColorBrush(Color.FromArgb(0x38, 0xFF, 0xFA, 0x00)),
+            SignalSolid = signalSolid,
+            InkDark = inkDark,
+            CutterStroke = dark ? signalSolid : inkDark
+        };
+        return slot;
+    }
+
     private readonly Border _frame = new()
     {
         CornerRadius = new CornerRadius(0),
@@ -60,33 +119,20 @@ public sealed class MachiningSideDiagram : UserControl
     {
         _drawing.Children.Clear();
         var dark = ActualTheme == ElementTheme.Dark;
+        var palette = GetPalette(dark);
 
-        _frame.Background = new SolidColorBrush(dark
-            ? Color.FromArgb(0xFF, 0x19, 0x19, 0x19)
-            : Color.FromArgb(0xFF, 0xF4, 0xF4, 0xF2));
-        _frame.BorderBrush = new SolidColorBrush(dark
-            ? Color.FromArgb(0xFF, 0x35, 0x35, 0x35)
-            : Color.FromArgb(0xFF, 0xD9, 0xD9, 0xD6));
+        _frame.Background = palette.FrameBackground;
+        _frame.BorderBrush = palette.FrameBorder;
 
-        var material = new SolidColorBrush(dark
-            ? Color.FromArgb(0xFF, 0x2E, 0x2E, 0x2E)
-            : Color.FromArgb(0xFF, 0xE4, 0xE4, 0xE0));
-        var hatch = new SolidColorBrush(dark
-            ? Color.FromArgb(0x2E, 0xED, 0xED, 0xED)
-            : Color.FromArgb(0x2E, 0x16, 0x16, 0x16));
-        var plateRule = new SolidColorBrush(dark
-            ? Color.FromArgb(0xFF, 0x52, 0x52, 0x52)
-            : Color.FromArgb(0xFF, 0x8A, 0x8A, 0x86));
-        var edge = new SolidColorBrush(dark
-            ? Color.FromArgb(0xFF, 0x34, 0xD3, 0x99)
-            : Color.FromArgb(0xFF, 0x0F, 0x8A, 0x5F));
-        var tool = new SolidColorBrush(dark
-            ? Color.FromArgb(0xFF, 0x38, 0xBD, 0xF8)
-            : Color.FromArgb(0xFF, 0x02, 0x84, 0xC7));
-        var signalFill = new SolidColorBrush(Color.FromArgb(0x38, 0xFF, 0xFA, 0x00));
-        var signalSolid = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xFA, 0x00));
-        var inkDark = new SolidColorBrush(Color.FromArgb(0xFF, 0x16, 0x16, 0x16));
-        var cutterStroke = dark ? signalSolid : inkDark;
+        var material = palette.Material;
+        var hatch = palette.Hatch;
+        var plateRule = palette.PlateRule;
+        var edge = palette.Edge;
+        var tool = palette.Tool;
+        var signalFill = palette.SignalFill;
+        var signalSolid = palette.SignalSolid;
+        var inkDark = palette.InkDark;
+        var cutterStroke = palette.CutterStroke;
 
         var isInside = Side == CutSide.Inside;
         if (isInside)

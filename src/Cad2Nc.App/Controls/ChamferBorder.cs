@@ -7,7 +7,6 @@ using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
-using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 using ShapePath = Microsoft.UI.Xaml.Shapes.Path;
@@ -16,27 +15,35 @@ namespace Cad2Nc.App.Controls;
 
 /// <summary>
 /// Orthogonal container with a crisp 45-degree bottom-right chamfer rendered via a 0.5px-inset XAML Path
-/// and a hardware-accelerated CompositionGeometricClip on the content host so animated fills/wipes
+/// and an optional hardware-accelerated CompositionGeometricClip on the content host so animated fills/wipes
 /// clip cleanly along the diagonal.
 /// </summary>
 public sealed class ChamferBorder : ContentControl
 {
     private const double DiagonalInsetFactor = 0.5857864376269049; // 2 - sqrt(2)
+    private const int DxgiErrorDeviceRemoved = unchecked((int)0x887A0005);
+    private const int DxgiErrorDeviceReset = unchecked((int)0x887A0007);
+    private const int MaxDeviceRecoveryAttempts = 3;
 
-    private static ControlTemplate? s_defaultTemplate;
+    [ThreadStatic]
+    private static SolidColorBrush? s_transparentBrush;
 
     private Grid? _root;
     private Grid? _clipHost;
     private ShapePath? _fillPath;
     private ShapePath? _strokePath;
+    private RectangleGeometry? _rectClip;
     private CompositionPathGeometry? _clipGeometry;
     private CompositionGeometricClip? _geometricClip;
-    private SolidColorBrush? _transparentBrush;
+    private CanvasDevice? _subscribedDevice;
+    private bool _deviceRecoveryPending;
+    private int _recoveryAttempts;
 
     private double _lastWidth = double.NaN;
     private double _lastHeight = double.NaN;
     private double _lastCut = double.NaN;
     private double _lastStrokeThickness = double.NaN;
+    private bool? _lastClipContent;
 
     public static readonly DependencyProperty CutSizeProperty = DependencyProperty.Register(
         nameof(CutSize),
@@ -62,6 +69,12 @@ public sealed class ChamferBorder : ContentControl
         typeof(ChamferBorder),
         new PropertyMetadata(1.0, OnStrokeThicknessChanged));
 
+    public static readonly DependencyProperty ClipContentProperty = DependencyProperty.Register(
+        nameof(ClipContent),
+        typeof(bool),
+        typeof(ChamferBorder),
+        new PropertyMetadata(true, OnGeometryPropertyChanged));
+
     public double CutSize
     {
         get => (double)GetValue(CutSizeProperty);
@@ -86,46 +99,19 @@ public sealed class ChamferBorder : ContentControl
         set => SetValue(StrokeThicknessProperty, value);
     }
 
+    public bool ClipContent
+    {
+        get => (bool)GetValue(ClipContentProperty);
+        set => SetValue(ClipContentProperty, value);
+    }
+
     public ChamferBorder()
     {
         IsTabStop = false;
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
         VerticalContentAlignment = VerticalAlignment.Stretch;
-        Template = GetDefaultTemplate();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
-    }
-
-    private static ControlTemplate GetDefaultTemplate()
-    {
-        return s_defaultTemplate ??= (ControlTemplate)XamlReader.Load(
-            """
-            <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                             TargetType="ContentControl">
-                <Grid x:Name="PART_Root">
-                    <Canvas>
-                        <Path x:Name="PART_FillPath" Stretch="None" />
-                    </Canvas>
-                    <Grid x:Name="PART_ClipHost">
-                        <ContentPresenter x:Name="PART_ContentPresenter"
-                                          Content="{TemplateBinding Content}"
-                                          ContentTemplate="{TemplateBinding ContentTemplate}"
-                                          ContentTransitions="{TemplateBinding ContentTransitions}"
-                                          Margin="{TemplateBinding Padding}"
-                                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
-                    </Grid>
-                    <Canvas IsHitTestVisible="False">
-                        <Path x:Name="PART_StrokePath"
-                              IsHitTestVisible="False"
-                              Stretch="None"
-                              StrokeLineJoin="Miter"
-                              StrokeMiterLimit="4" />
-                    </Canvas>
-                </Grid>
-            </ControlTemplate>
-            """);
     }
 
     protected override void OnApplyTemplate()
@@ -135,6 +121,7 @@ public sealed class ChamferBorder : ContentControl
         if (_root is not null)
             _root.SizeChanged -= OnRootSizeChanged;
 
+        DetachDeviceLost();
         ReleaseCompositionClip();
 
         _root = GetTemplateChild("PART_Root") as Grid;
@@ -169,6 +156,14 @@ public sealed class ChamferBorder : ContentControl
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        if (_root is not null)
+        {
+            _root.SizeChanged -= OnRootSizeChanged;
+            _root.SizeChanged += OnRootSizeChanged;
+        }
+
+        _deviceRecoveryPending = false;
+        _recoveryAttempts = 0;
         ResetGeometryCache();
         SyncBrushesAndThickness();
         UpdateGeometry();
@@ -176,6 +171,12 @@ public sealed class ChamferBorder : ContentControl
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        if (_root is not null)
+            _root.SizeChanged -= OnRootSizeChanged;
+
+        _deviceRecoveryPending = false;
+        _recoveryAttempts = 0;
+        DetachDeviceLost();
         ReleaseCompositionClip();
         ResetGeometryCache();
     }
@@ -189,8 +190,8 @@ public sealed class ChamferBorder : ContentControl
     {
         if (_fillPath is not null)
         {
-            _transparentBrush ??= new SolidColorBrush(Colors.Transparent);
-            _fillPath.Fill = Fill ?? _transparentBrush;
+            s_transparentBrush ??= new SolidColorBrush(Colors.Transparent);
+            _fillPath.Fill = Fill ?? s_transparentBrush;
         }
 
         if (_strokePath is not null)
@@ -207,6 +208,7 @@ public sealed class ChamferBorder : ContentControl
         _lastHeight = double.NaN;
         _lastCut = double.NaN;
         _lastStrokeThickness = double.NaN;
+        _lastClipContent = null;
     }
 
     private void UpdateGeometry()
@@ -228,11 +230,13 @@ public sealed class ChamferBorder : ContentControl
         var rawCut = double.IsFinite(CutSize) ? Math.Max(0, CutSize) : 0;
         var cut = Math.Min(rawCut, Math.Min(w, h) * 0.45);
         var strokeThickness = double.IsFinite(StrokeThickness) ? Math.Max(0, StrokeThickness) : 0;
+        var clipContent = ClipContent;
 
         if (Math.Abs(w - _lastWidth) < 1e-4 &&
             Math.Abs(h - _lastHeight) < 1e-4 &&
             Math.Abs(cut - _lastCut) < 1e-4 &&
-            Math.Abs(strokeThickness - _lastStrokeThickness) < 1e-4)
+            Math.Abs(strokeThickness - _lastStrokeThickness) < 1e-4 &&
+            _lastClipContent == clipContent)
         {
             return;
         }
@@ -241,6 +245,7 @@ public sealed class ChamferBorder : ContentControl
         _lastHeight = h;
         _lastCut = cut;
         _lastStrokeThickness = strokeThickness;
+        _lastClipContent = clipContent;
 
         _fillPath.Data = CreatePolygonGeometry(0, 0, w, h, cut);
 
@@ -266,7 +271,7 @@ public sealed class ChamferBorder : ContentControl
             _strokePath.Data = null;
         }
 
-        ApplyClip(w, h, cut);
+        ApplyClip(w, h, cut, clipContent);
     }
 
     private static PathGeometry CreatePolygonGeometry(double left, double top, double right, double bottom, double cut)
@@ -298,20 +303,32 @@ public sealed class ChamferBorder : ContentControl
         return geometry;
     }
 
-    private void ApplyClip(double w, double h, double cut)
+    private void ApplyClip(double w, double h, double cut, bool clipContent)
     {
         if (_clipHost is null)
             return;
 
-        if (cut <= 0.01)
+        if (!clipContent)
         {
-            ReleaseCompositionClip();
-            _clipHost.Clip = new RectangleGeometry { Rect = new Rect(0, 0, w, h) };
+            DetachDeviceLost();
+            ClearClip();
             return;
         }
 
+        if (cut <= 0.01)
+        {
+            DetachDeviceLost();
+            ReleaseCompositionClip();
+            ApplyRectClip(w, h);
+            return;
+        }
+
+        CanvasDevice? device = null;
         try
         {
+            device = CanvasDevice.GetSharedDevice();
+            SubscribeDeviceLost(device);
+
             var fw = (float)w;
             var fh = (float)h;
             var fcut = (float)cut;
@@ -324,7 +341,7 @@ public sealed class ChamferBorder : ContentControl
                 new Vector2(0f, fh)
             ];
 
-            using var canvasGeometry = CanvasGeometry.CreatePolygon(CanvasDevice.GetSharedDevice(), points);
+            using var canvasGeometry = CanvasGeometry.CreatePolygon(device, points);
             var compositionPath = new CompositionPath(canvasGeometry);
             var visual = ElementCompositionPreview.GetElementVisual(_clipHost);
             var compositor = visual.Compositor;
@@ -341,12 +358,90 @@ public sealed class ChamferBorder : ContentControl
 
             _clipHost.Clip = null;
             visual.Clip = _geometricClip;
+            _deviceRecoveryPending = false;
+            _recoveryAttempts = 0;
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or NotSupportedException)
         {
+            var isDeviceLost = ex is COMException comEx &&
+                ((device is not null && device.IsDeviceLost(comEx.HResult)) ||
+                 comEx.HResult is DxgiErrorDeviceRemoved or DxgiErrorDeviceReset);
             ReleaseCompositionClip();
-            _clipHost.Clip = new RectangleGeometry { Rect = new Rect(0, 0, w, h) };
+            ApplyRectClip(w, h);
+
+            if (isDeviceLost && _recoveryAttempts < MaxDeviceRecoveryAttempts)
+            {
+                _recoveryAttempts++;
+                ScheduleDeviceRecovery();
+            }
         }
+    }
+
+    private void ApplyRectClip(double w, double h)
+    {
+        if (_clipHost is null)
+            return;
+
+        _rectClip ??= new RectangleGeometry();
+        _rectClip.Rect = new Rect(0, 0, w, h);
+        _clipHost.Clip = _rectClip;
+    }
+
+    private void SubscribeDeviceLost(CanvasDevice device)
+    {
+        if (ReferenceEquals(_subscribedDevice, device))
+            return;
+
+        DetachDeviceLost();
+        _subscribedDevice = device;
+        _subscribedDevice.DeviceLost += OnDeviceLost;
+    }
+
+    private void DetachDeviceLost()
+    {
+        if (_subscribedDevice is null)
+            return;
+
+        _subscribedDevice.DeviceLost -= OnDeviceLost;
+        _subscribedDevice = null;
+    }
+
+    private void OnDeviceLost(CanvasDevice sender, object args)
+    {
+        sender.DeviceLost -= OnDeviceLost;
+        if (ReferenceEquals(_subscribedDevice, sender))
+            _subscribedDevice = null;
+
+        _recoveryAttempts = 0;
+        ScheduleDeviceRecovery();
+    }
+
+    private void ScheduleDeviceRecovery()
+    {
+        if (_deviceRecoveryPending)
+            return;
+
+        _deviceRecoveryPending = true;
+        var dispatcher = DispatcherQueue;
+        if (dispatcher is null)
+        {
+            _deviceRecoveryPending = false;
+            return;
+        }
+
+        if (!dispatcher.TryEnqueue(RecoverAfterDeviceLost))
+            _deviceRecoveryPending = false;
+    }
+
+    private void RecoverAfterDeviceLost()
+    {
+        _deviceRecoveryPending = false;
+        DetachDeviceLost();
+        ReleaseCompositionClip();
+        ResetGeometryCache();
+
+        if (IsLoaded)
+            UpdateGeometry();
     }
 
     private void ClearClip()

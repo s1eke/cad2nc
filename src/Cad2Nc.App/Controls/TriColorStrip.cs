@@ -11,6 +11,13 @@ namespace Cad2Nc.App.Controls;
 /// </summary>
 public sealed class TriColorStrip : Grid
 {
+    [ThreadStatic]
+    private static SolidColorBrush? s_magentaBrush;
+    [ThreadStatic]
+    private static SolidColorBrush? s_yellowBrush;
+    [ThreadStatic]
+    private static SolidColorBrush? s_mintBrush;
+
     public TriColorStrip()
     {
         Height = 3;
@@ -21,16 +28,16 @@ public sealed class TriColorStrip : Grid
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        AddSegment(0, Color.FromArgb(0xFF, 0xFF, 0x00, 0xF0));
-        AddSegment(1, Color.FromArgb(0xFF, 0xFF, 0xFA, 0x00));
-        AddSegment(2, Color.FromArgb(0xFF, 0x00, 0xFF, 0xA2));
+        AddSegment(0, s_magentaBrush ??= new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0x00, 0xF0)));
+        AddSegment(1, s_yellowBrush ??= new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xFA, 0x00)));
+        AddSegment(2, s_mintBrush ??= new SolidColorBrush(Color.FromArgb(0xFF, 0x00, 0xFF, 0xA2)));
     }
 
-    private void AddSegment(int column, Color color)
+    private void AddSegment(int column, SolidColorBrush fill)
     {
         var rect = new Rectangle
         {
-            Fill = new SolidColorBrush(color),
+            Fill = fill,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
             IsHitTestVisible = false

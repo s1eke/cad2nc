@@ -16,7 +16,36 @@ namespace Cad2Nc.App.Controls;
 public sealed class ContourThumbnail : UserControl
 {
     private sealed record CachedPoints(ImmutableArray<Point2> Points);
+    private sealed record Palette(SolidColorBrush FrameBackground, SolidColorBrush FrameBorder, SolidColorBrush ShapeStroke);
+
     private static readonly ConditionalWeakTable<Contour, CachedPoints> Cache = new();
+
+    [ThreadStatic]
+    private static Palette? s_lightPalette;
+    [ThreadStatic]
+    private static Palette? s_darkPalette;
+
+    private static Palette GetPalette(bool dark)
+    {
+        ref var slot = ref (dark ? ref s_darkPalette : ref s_lightPalette);
+        return slot ??= new Palette(
+            new SolidColorBrush(dark
+                ? Color.FromArgb(0xFF, 0x19, 0x19, 0x19)
+                : Color.FromArgb(0xFF, 0xF4, 0xF4, 0xF2)),
+            new SolidColorBrush(dark
+                ? Color.FromArgb(0xFF, 0x35, 0x35, 0x35)
+                : Color.FromArgb(0xFF, 0xD9, 0xD9, 0xD6)),
+            new SolidColorBrush(dark
+                ? Color.FromArgb(0xFF, 0xED, 0xED, 0xED)
+                : Color.FromArgb(0xFF, 0x16, 0x16, 0x16)));
+    }
+
+    private readonly Border _frame = new()
+    {
+        CornerRadius = new CornerRadius(0),
+        BorderThickness = new Thickness(1),
+        IsHitTestVisible = false
+    };
     private readonly ShapePath _shape = new()
     {
         StrokeThickness = 1.5,
@@ -25,6 +54,7 @@ public sealed class ContourThumbnail : UserControl
         Stretch = Stretch.None,
         IsHitTestVisible = false
     };
+    private bool? _appliedDark;
 
     public static readonly DependencyProperty ContourProperty = DependencyProperty.Register(
         nameof(Contour), typeof(Contour), typeof(ContourThumbnail),
@@ -42,39 +72,31 @@ public sealed class ContourThumbnail : UserControl
         IsTabStop = false;
         IsHitTestVisible = false;
 
-        var frame = new Border
-        {
-            CornerRadius = new CornerRadius(0),
-            BorderThickness = new Thickness(1),
-            IsHitTestVisible = false
-        };
-
         var root = new Grid
         {
             Width = ContourThumbnailGeometry.Size,
             Height = ContourThumbnailGeometry.Size,
             IsHitTestVisible = false
         };
-        root.Children.Add(frame);
+        root.Children.Add(_frame);
         root.Children.Add(_shape);
         Content = root;
 
-        void ApplyPalette()
-        {
-            var dark = ActualTheme == ElementTheme.Dark;
-            frame.Background = new SolidColorBrush(dark
-                ? Color.FromArgb(0xFF, 0x19, 0x19, 0x19)
-                : Color.FromArgb(0xFF, 0xF4, 0xF4, 0xF2));
-            frame.BorderBrush = new SolidColorBrush(dark
-                ? Color.FromArgb(0xFF, 0x35, 0x35, 0x35)
-                : Color.FromArgb(0xFF, 0xD9, 0xD9, 0xD6));
-            _shape.Stroke = new SolidColorBrush(dark
-                ? Color.FromArgb(0xFF, 0xED, 0xED, 0xED)
-                : Color.FromArgb(0xFF, 0x16, 0x16, 0x16));
-        }
-
         ActualThemeChanged += (_, _) => ApplyPalette();
         ApplyPalette();
+    }
+
+    private void ApplyPalette()
+    {
+        var dark = ActualTheme == ElementTheme.Dark;
+        if (_appliedDark == dark)
+            return;
+
+        _appliedDark = dark;
+        var palette = GetPalette(dark);
+        _frame.Background = palette.FrameBackground;
+        _frame.BorderBrush = palette.FrameBorder;
+        _shape.Stroke = palette.ShapeStroke;
     }
 
     private void UpdateContour()

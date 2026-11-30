@@ -26,8 +26,11 @@ public sealed record CanvasViewport(double CenterX, double CenterY, double Scale
 /// <summary>GPU rendered 2D inspection view. CAD coordinates remain doubles until viewport conversion.</summary>
 public sealed class CadCanvas : UserControl
 {
+    private readonly record struct CachedPath(ScenePath Path, double MinX, double MinY, double MaxX, double MaxY, bool HasBounds);
+
     private readonly CanvasControl _canvas = new();
-    private IReadOnlyList<ScenePath> _paths = [];
+    private CachedPath[] _entries = [];
+    private CachedPath[] _renderOrder = [];
     private readonly HashSet<string> _focused = [];
     private double _referenceX, _referenceY, _centerX, _centerY, _scale = 1;
     private bool _pendingFit = true, _dragging;
@@ -99,6 +102,19 @@ public sealed class CadCanvas : UserControl
         VerticalAlignment = CanvasVerticalAlignment.Center,
         WordWrapping = CanvasWordWrapping.NoWrap
     };
+    private readonly CanvasTextFormat _emptyTitleFormat = new()
+    {
+        FontFamily = "Microsoft YaHei UI",
+        FontSize = 22,
+        FontWeight = new FontWeight { Weight = 700 },
+        HorizontalAlignment = CanvasHorizontalAlignment.Center
+    };
+    private readonly CanvasTextFormat _emptySubtitleFormat = new()
+    {
+        FontFamily = "Microsoft YaHei UI",
+        FontSize = 12.5f,
+        HorizontalAlignment = CanvasHorizontalAlignment.Center
+    };
     private readonly CanvasStrokeStyle _sourceDashed = new() { CustomDashStyle = [4f, 4f], LineJoin = CanvasLineJoin.Miter };
     private readonly CanvasStrokeStyle _stockDashed = new() { CustomDashStyle = [6f, 3f], LineJoin = CanvasLineJoin.Miter };
     private readonly CanvasStrokeStyle _rapidDashed = new() { CustomDashStyle = [3f, 4f], LineJoin = CanvasLineJoin.Miter };
@@ -152,11 +168,49 @@ public sealed class CadCanvas : UserControl
         // Keeping a stable double precision reference preserves the viewport across selection edits.
         var worldCenterX = _centerX + _referenceX;
         var worldCenterY = _centerY + _referenceY;
-        _paths = paths;
-        if (fit && paths.Any(p => p.Points.Count > 0))
+
+        var count = paths.Count;
+        var entries = count == 0 ? [] : new CachedPath[count];
+        var sceneMinX = double.PositiveInfinity;
+        var sceneMinY = double.PositiveInfinity;
+        var hasAnyPoint = false;
+
+        for (var i = 0; i < count; i++)
         {
-            _referenceX = paths.Where(p => p.Points.Count > 0).Min(p => p.Points.Min(v => v.X));
-            _referenceY = paths.Where(p => p.Points.Count > 0).Min(p => p.Points.Min(v => v.Y));
+            var path = paths[i];
+            var points = path.Points;
+            if (points.Count == 0)
+            {
+                entries[i] = new CachedPath(path, 0, 0, 0, 0, false);
+                continue;
+            }
+
+            var minX = points[0].X;
+            var maxX = minX;
+            var minY = points[0].Y;
+            var maxY = minY;
+            for (var j = 1; j < points.Count; j++)
+            {
+                var pt = points[j];
+                if (pt.X < minX) minX = pt.X;
+                if (pt.X > maxX) maxX = pt.X;
+                if (pt.Y < minY) minY = pt.Y;
+                if (pt.Y > maxY) maxY = pt.Y;
+            }
+
+            entries[i] = new CachedPath(path, minX, minY, maxX, maxY, true);
+            if (minX < sceneMinX) sceneMinX = minX;
+            if (minY < sceneMinY) sceneMinY = minY;
+            hasAnyPoint = true;
+        }
+
+        _entries = entries;
+        RebuildRenderOrder();
+
+        if (fit && hasAnyPoint)
+        {
+            _referenceX = sceneMinX;
+            _referenceY = sceneMinY;
             _centerX = worldCenterX - _referenceX;
             _centerY = worldCenterY - _referenceY;
         }
@@ -167,7 +221,20 @@ public sealed class CadCanvas : UserControl
     {
         _focused.Clear();
         _focused.UnionWith(ids);
+        RebuildRenderOrder();
         InvalidateScene();
+    }
+
+    private void RebuildRenderOrder()
+    {
+        if (_entries.Length == 0)
+        {
+            _renderOrder = [];
+            return;
+        }
+
+        // Preserve stable render order: grouped by ScenePathKind, with unfocused paths before focused paths.
+        _renderOrder = [.. _entries.OrderBy(e => e.Path.Kind).ThenBy(e => _focused.Contains(e.Path.Id))];
     }
 
     /// <summary>Install only the generated NC program; its coordinates are relative to the supplied G54 origin.</summary>
@@ -224,23 +291,33 @@ public sealed class CadCanvas : UserControl
     }
     private void NotifyViewport() => ViewportChanged?.Invoke(this, GetViewport());
 
-    public void FitToContent() => FitPaths(_paths);
+    public void FitToContent() => FitEntries(_entries);
 
     public void FitToSelection()
     {
-        var selected = _paths.Where(p => _focused.Contains(p.Id) && p.Kind != ScenePathKind.Rapid).ToArray();
-        if (selected.Length > 0) FitPaths(selected);
+        var selected = _entries.Where(e => _focused.Contains(e.Path.Id) && e.Path.Kind != ScenePathKind.Rapid).ToArray();
+        if (selected.Length > 0) FitEntries(selected);
     }
 
-    private void FitPaths(IEnumerable<ScenePath> paths)
+    private void FitEntries(ReadOnlySpan<CachedPath> entries)
     {
         if (_canvas.ActualWidth < 10 || _canvas.ActualHeight < 10) { _pendingFit = true; return; }
-        var nonempty = paths.Where(p => p.Points.Count > 0).ToArray();
-        if (nonempty.Length == 0) { _pendingFit = true; InvalidateScene(true); return; }
-        var minX = nonempty.Min(p => p.Points.Min(v => v.X));
-        var minY = nonempty.Min(p => p.Points.Min(v => v.Y));
-        var maxX = nonempty.Max(p => p.Points.Max(v => v.X));
-        var maxY = nonempty.Max(p => p.Points.Max(v => v.Y));
+        var minX = double.PositiveInfinity;
+        var minY = double.PositiveInfinity;
+        var maxX = double.NegativeInfinity;
+        var maxY = double.NegativeInfinity;
+        var hasAny = false;
+        for (var i = 0; i < entries.Length; i++)
+        {
+            var entry = entries[i];
+            if (!entry.HasBounds) continue;
+            if (entry.MinX < minX) minX = entry.MinX;
+            if (entry.MinY < minY) minY = entry.MinY;
+            if (entry.MaxX > maxX) maxX = entry.MaxX;
+            if (entry.MaxY > maxY) maxY = entry.MaxY;
+            hasAny = true;
+        }
+        if (!hasAny) { _pendingFit = true; InvalidateScene(true); return; }
         _referenceX = minX;
         _referenceY = minY;
         _centerX = (maxX - minX) / 2;
@@ -330,8 +407,9 @@ public sealed class CadCanvas : UserControl
     private void DrawStatic(CanvasDrawingSession ds)
     {
         DrawGrid(ds);
-        foreach (var path in _paths.OrderBy(p => p.Kind).ThenBy(p => _focused.Contains(p.Id)))
+        for (var pIdx = 0; pIdx < _renderOrder.Length; pIdx++)
         {
+            var path = _renderOrder[pIdx].Path;
             if (path.Points.Count == 0 || !IsVisible(path)) continue;
             if (path.Points.Count == 1)
             {
@@ -373,24 +451,11 @@ public sealed class CadCanvas : UserControl
             if (path.Kind == ScenePathKind.Toolpath && ShowDirections) DrawDirection(ds, path, color, focused);
         }
         DrawOrigin(ds);
-        if (_paths.Count == 0)
+        if (_entries.Length == 0)
         {
-            using var title = new CanvasTextFormat
-            {
-                FontFamily = "Microsoft YaHei UI",
-                FontSize = 22,
-                FontWeight = new FontWeight { Weight = 700 },
-                HorizontalAlignment = CanvasHorizontalAlignment.Center
-            };
-            using var subtitle = new CanvasTextFormat
-            {
-                FontFamily = "Microsoft YaHei UI",
-                FontSize = 12.5f,
-                HorizontalAlignment = CanvasHorizontalAlignment.Center
-            };
             var y = (float)_canvas.ActualHeight / 2;
-            ds.DrawText(EmptyTitle, new Windows.Foundation.Rect(0, y - 42, _canvas.ActualWidth, 38), OrderTextColor, title);
-            ds.DrawText(EmptySubtitle, new Windows.Foundation.Rect(0, y + 4, _canvas.ActualWidth, 28), TickTextColor, subtitle);
+            ds.DrawText(EmptyTitle, new Windows.Foundation.Rect(0, y - 42, _canvas.ActualWidth, 38), OrderTextColor, _emptyTitleFormat);
+            ds.DrawText(EmptySubtitle, new Windows.Foundation.Rect(0, y + 4, _canvas.ActualWidth, 28), TickTextColor, _emptySubtitleFormat);
         }
     }
 
@@ -645,7 +710,7 @@ public sealed class CadCanvas : UserControl
 
     private void DrawOrigin(CanvasDrawingSession ds)
     {
-        if (_paths.Count > 0)
+        if (_entries.Length > 0)
         {
             var origin = Screen(Origin);
             if (origin.X > -30 && origin.Y > -30 && origin.X < _canvas.ActualWidth + 30 && origin.Y < _canvas.ActualHeight + 30)
@@ -743,9 +808,23 @@ public sealed class CadCanvas : UserControl
         // Test contour edges first so clicking parts/holes inside a motherboard
         // selects them instead of always hitting the motherboard interior.
         var best = 9d * 9d;
+        var world = World(x, y);
+        var worldTolerance = (9d + 1e-3) / _scale;
+        var canRejectByBounds = double.IsFinite(world.X) && double.IsFinite(world.Y) && double.IsFinite(worldTolerance);
         string? id = null;
-        foreach (var path in _paths.Where(p => p.Kind != ScenePathKind.Rapid && IsVisible(p)))
+
+        for (var eIdx = 0; eIdx < _entries.Length; eIdx++)
         {
+            var entry = _entries[eIdx];
+            var path = entry.Path;
+            if (!entry.HasBounds || path.Points.Count < 2 || path.Kind == ScenePathKind.Rapid || !IsVisible(path))
+                continue;
+
+            if (canRejectByBounds &&
+                (world.X < entry.MinX - worldTolerance || world.X > entry.MaxX + worldTolerance ||
+                 world.Y < entry.MinY - worldTolerance || world.Y > entry.MaxY + worldTolerance))
+                continue;
+
             for (var i = 1; i < path.Points.Count; i++)
             {
                 var a = Screen(path.Points[i - 1]);
@@ -755,15 +834,34 @@ public sealed class CadCanvas : UserControl
                 if (!double.IsFinite(dx) || !double.IsFinite(dy)) continue;
                 var length = dx * dx + dy * dy;
                 var t = length < 1e-20 ? 0 : Math.Clamp(((x - a.X) * dx + (y - a.Y) * dy) / length, 0, 1);
-                var distance = Math.Pow(x - a.X - t * dx, 2) + Math.Pow(y - a.Y - t * dy, 2);
-                if (distance < best) { best = distance; id = path.Id; }
+                var ex = x - a.X - t * dx;
+                var ey = y - a.Y - t * dy;
+                var distance = ex * ex + ey * ey;
+                if (distance < best)
+                {
+                    best = distance;
+                    id = path.Id;
+                    if (canRejectByBounds)
+                        worldTolerance = (Math.Sqrt(best) + 1e-3) / _scale;
+                }
             }
         }
         if (id is not null) return id;
 
-        var world = World(x, y);
-        foreach (var path in _paths.Where(p => p.HitTestInterior && p.Kind != ScenePathKind.Rapid && IsVisible(p)))
+        for (var eIdx = 0; eIdx < _entries.Length; eIdx++)
+        {
+            var entry = _entries[eIdx];
+            var path = entry.Path;
+            if (!entry.HasBounds || !path.HitTestInterior || path.Kind == ScenePathKind.Rapid || !IsVisible(path))
+                continue;
+
+            if (canRejectByBounds &&
+                (world.X < entry.MinX || world.X > entry.MaxX ||
+                 world.Y < entry.MinY || world.Y > entry.MaxY))
+                continue;
+
             if (ContainsPoint(path.Points, world)) return path.Id;
+        }
 
         return null;
     }
@@ -842,6 +940,8 @@ public sealed class CadCanvas : UserControl
         _labelFormat.Dispose();
         _rightLabelFormat.Dispose();
         _tagFormat.Dispose();
+        _emptyTitleFormat.Dispose();
+        _emptySubtitleFormat.Dispose();
         _sourceDashed.Dispose();
         _stockDashed.Dispose();
         _rapidDashed.Dispose();
