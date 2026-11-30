@@ -52,6 +52,8 @@ public sealed class SourceFileMissingException(string sourcePath) : IOException(
 public static class TaskStorage
 {
     public const int SchemaVersion = 3;
+    private static readonly string[] V3TaskFields =
+        ["schemaVersion", "sourcePath", "sourceHash", "config", "contours", "view", "workpiece"];
     private static readonly string[] V3ViewFields =
     [
         "centerX", "centerY", "scale", "hasViewport", "showSource", "showFinished", "showToolpaths",
@@ -74,23 +76,20 @@ public static class TaskStorage
         try
         {
             using var json = JsonDocument.Parse(File.ReadAllText(path, Encoding.UTF8));
-            var properties = Object(json.RootElement, "任务");
+            var properties = StrictJsonReader.ReadObject(json.RootElement, "任务");
             if (!properties.TryGetValue("schemaVersion", out var schemaElement))
                 throw new InvalidDataException("任务缺少必填字段：schemaVersion");
-            var version = Integer(schemaElement, "格式版本");
+            var version = StrictJsonReader.ReadInt32(schemaElement, "格式版本");
             if (version != SchemaVersion) throw new InvalidDataException("不支持此任务版本，请使用匹配的 CAD2NC 版本");
-            var allowed = new[] { "schemaVersion", "sourcePath", "sourceHash", "config", "contours", "view", "workpiece" };
-            ValidateKnownProperties(properties, allowed, "任务");
-            foreach (var field in allowed)
-                if (!properties.ContainsKey(field)) throw new InvalidDataException($"任务缺少必填字段：{field}");
+            StrictJsonReader.ValidateKnownProperties(properties, V3TaskFields, "任务");
+            StrictJsonReader.RequireProperties(properties, V3TaskFields, "任务");
 
-            var sourcePath = Text(properties["sourcePath"], "任务 sourcePath");
-            var sourceHash = Text(properties["sourceHash"], "任务 sourceHash");
+            var sourcePath = StrictJsonReader.ReadText(properties["sourcePath"], "任务 sourcePath");
+            var sourceHash = StrictJsonReader.ReadText(properties["sourceHash"], "任务 sourceHash");
             if (string.IsNullOrWhiteSpace(sourcePath) || string.IsNullOrWhiteSpace(sourceHash))
                 throw new InvalidDataException("任务文件内容不完整");
 
-            // Version three is a closed format. System.Text.Json intentionally ignores
-            // unknown nested members, so validate and construct every nested object
+            // Version three is a closed format. Validate and construct every nested object
             // directly once without duplicate deserialization or duplicate validation.
             var view = ReadCompleteView(properties["view"]);
             var contours = ReadCompleteContours(properties["contours"]);
@@ -106,51 +105,28 @@ public static class TaskStorage
         }
     }
 
-    private static Dictionary<string, JsonElement> Object(JsonElement element, string label)
-    {
-        if (element.ValueKind != JsonValueKind.Object) throw new InvalidDataException($"{label}须为完整对象");
-        var properties = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
-        foreach (var property in element.EnumerateObject())
-            if (!properties.TryAdd(property.Name, property.Value)) throw new InvalidDataException($"{label}含重复字段：{property.Name}");
-        return properties;
-    }
-
-    private static void ValidateKnownProperties(IReadOnlyDictionary<string, JsonElement> properties, IEnumerable<string> allowed, string label)
-    {
-        var known = allowed.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var property in properties.Keys)
-            if (!known.Contains(property)) throw new InvalidDataException($"{label}包含不支持的字段：{property}");
-    }
-
-    private static int Integer(JsonElement element, string label) => element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out var value)
-        ? value : throw new InvalidDataException($"{label}须为整数");
-
     private static ViewState ReadCompleteView(JsonElement element)
     {
-        var properties = Object(element, "任务视图");
-        ValidateKnownProperties(properties, V3ViewFields, "任务视图");
-        foreach (var field in V3ViewFields)
-            if (!properties.ContainsKey(field)) throw new InvalidDataException($"任务视图缺少必填字段：{field}");
-
+        var properties = StrictJsonReader.ReadObject(element, "任务视图", V3ViewFields);
         return new ViewState
         {
-            CenterX = FiniteNumber(properties["centerX"], "任务视图 centerX"),
-            CenterY = FiniteNumber(properties["centerY"], "任务视图 centerY"),
-            Scale = FiniteNumber(properties["scale"], "任务视图 scale"),
-            HasViewport = Boolean(properties["hasViewport"], "任务视图 hasViewport"),
-            ShowSource = Boolean(properties["showSource"], "任务视图 showSource"),
-            ShowFinished = Boolean(properties["showFinished"], "任务视图 showFinished"),
-            ShowToolpaths = Boolean(properties["showToolpaths"], "任务视图 showToolpaths"),
-            ShowRapid = Boolean(properties["showRapid"], "任务视图 showRapid"),
-            ShowDirections = Boolean(properties["showDirections"], "任务视图 showDirections"),
-            LeftPanelOpen = Boolean(properties["leftPanelOpen"], "任务视图 leftPanelOpen"),
-            RightPanelOpen = Boolean(properties["rightPanelOpen"], "任务视图 rightPanelOpen"),
-            InspectionPanelOpen = Boolean(properties["inspectionPanelOpen"], "任务视图 inspectionPanelOpen"),
-            LeftWidth = FiniteNumber(properties["leftWidth"], "任务视图 leftWidth"),
-            RightWidth = FiniteNumber(properties["rightWidth"], "任务视图 rightWidth"),
-            ResultHeightRatio = FiniteNumber(properties["resultHeightRatio"], "任务视图 resultHeightRatio"),
-            ActiveInspector = Text(properties["activeInspector"], "任务视图 activeInspector"),
-            Theme = Text(properties["theme"], "任务视图 theme")
+            CenterX = StrictJsonReader.ReadFiniteDouble(properties["centerX"], "任务视图 centerX"),
+            CenterY = StrictJsonReader.ReadFiniteDouble(properties["centerY"], "任务视图 centerY"),
+            Scale = StrictJsonReader.ReadFiniteDouble(properties["scale"], "任务视图 scale"),
+            HasViewport = StrictJsonReader.ReadBoolean(properties["hasViewport"], "任务视图 hasViewport"),
+            ShowSource = StrictJsonReader.ReadBoolean(properties["showSource"], "任务视图 showSource"),
+            ShowFinished = StrictJsonReader.ReadBoolean(properties["showFinished"], "任务视图 showFinished"),
+            ShowToolpaths = StrictJsonReader.ReadBoolean(properties["showToolpaths"], "任务视图 showToolpaths"),
+            ShowRapid = StrictJsonReader.ReadBoolean(properties["showRapid"], "任务视图 showRapid"),
+            ShowDirections = StrictJsonReader.ReadBoolean(properties["showDirections"], "任务视图 showDirections"),
+            LeftPanelOpen = StrictJsonReader.ReadBoolean(properties["leftPanelOpen"], "任务视图 leftPanelOpen"),
+            RightPanelOpen = StrictJsonReader.ReadBoolean(properties["rightPanelOpen"], "任务视图 rightPanelOpen"),
+            InspectionPanelOpen = StrictJsonReader.ReadBoolean(properties["inspectionPanelOpen"], "任务视图 inspectionPanelOpen"),
+            LeftWidth = StrictJsonReader.ReadFiniteDouble(properties["leftWidth"], "任务视图 leftWidth"),
+            RightWidth = StrictJsonReader.ReadFiniteDouble(properties["rightWidth"], "任务视图 rightWidth"),
+            ResultHeightRatio = StrictJsonReader.ReadFiniteDouble(properties["resultHeightRatio"], "任务视图 resultHeightRatio"),
+            ActiveInspector = StrictJsonReader.ReadText(properties["activeInspector"], "任务视图 activeInspector"),
+            Theme = StrictJsonReader.ReadText(properties["theme"], "任务视图 theme")
         };
     }
 
@@ -162,39 +138,22 @@ public static class TaskStorage
         foreach (var item in element.EnumerateArray())
         {
             if (contours.Count >= 2500) throw new InvalidDataException("任务轮廓数量超过 2500 条上限");
-            var properties = Object(item, "任务轮廓");
-            ValidateKnownProperties(properties, V3ContourFields, "任务轮廓");
-            foreach (var field in V3ContourFields)
-                if (!properties.ContainsKey(field)) throw new InvalidDataException($"任务轮廓缺少必填字段：{field}");
-            var id = Text(properties["id"], "任务轮廓 id");
-            var fingerprint = Text(properties["fingerprint"], "任务轮廓 fingerprint");
+            var properties = StrictJsonReader.ReadObject(item, "任务轮廓", V3ContourFields);
+            var id = StrictJsonReader.ReadText(properties["id"], "任务轮廓 id");
+            var fingerprint = StrictJsonReader.ReadText(properties["fingerprint"], "任务轮廓 fingerprint");
             if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(fingerprint) || !seenIds.Add(id))
                 throw new InvalidDataException("任务轮廓记录无效");
-            var included = Boolean(properties["included"], "任务轮廓 included");
-            var sideText = Text(properties["side"], "任务轮廓 side");
-            if (!Enum.GetNames<CutSide>().Contains(sideText, StringComparer.OrdinalIgnoreCase) ||
-                !Enum.TryParse<CutSide>(sideText, true, out var side))
-                throw new InvalidDataException("任务轮廓 side 无效");
+            var included = StrictJsonReader.ReadBoolean(properties["included"], "任务轮廓 included");
+            var side = StrictJsonReader.ReadEnum<CutSide>(properties["side"], "任务轮廓 side");
             contours.Add(new SavedContour(id, fingerprint, included, side));
         }
         return contours.ToImmutable();
     }
 
-    private static string Text(JsonElement element, string label) => element.ValueKind == JsonValueKind.String
-        ? element.GetString()! : throw new InvalidDataException($"{label}须为文字");
-
-    private static double FiniteNumber(JsonElement element, string label) => element.ValueKind == JsonValueKind.Number && element.TryGetDouble(out var value) && double.IsFinite(value)
-        ? value : throw new InvalidDataException($"{label}须为有限数值");
-
-    private static bool Boolean(JsonElement element, string label) => element.ValueKind is JsonValueKind.True or JsonValueKind.False
-        ? element.GetBoolean() : throw new InvalidDataException($"{label}须为布尔值");
-
     private static WorkpieceSetup ReadCompleteWorkpiece(JsonElement element)
     {
         if (element.ValueKind != JsonValueKind.Object) throw new InvalidDataException("工件原点设置须为完整对象");
-        var properties = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
-        foreach (var property in element.EnumerateObject())
-            if (!properties.TryAdd(property.Name, property.Value)) throw new InvalidDataException("工件原点设置含重复字段");
+        var properties = StrictJsonReader.ReadObject(element, "工件原点设置");
         if (properties.Count != 2 || !properties.TryGetValue("sheetContourId", out var sheetContourId) ||
             !properties.TryGetValue("manualOrigin", out var manual))
             throw new InvalidDataException("工件原点设置缺少字段或包含未知字段");
@@ -204,17 +163,14 @@ public static class TaskStorage
         if (manual.ValueKind != JsonValueKind.Null)
         {
             if (manual.ValueKind != JsonValueKind.Object) throw new InvalidDataException("手动原点须为完整坐标");
-            var coordinates = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
-            foreach (var property in manual.EnumerateObject())
-                if (!coordinates.TryAdd(property.Name, property.Value))
-                    throw new InvalidDataException("手动原点必须完整指定有限的 X、Y");
+            var coordinates = StrictJsonReader.ReadObject(manual, "手动原点");
             if (coordinates.Count != 2 ||
                 !coordinates.TryGetValue("x", out var xElement) ||
                 !coordinates.TryGetValue("y", out var yElement))
                 throw new InvalidDataException("手动原点必须完整指定有限的 X、Y");
             manualOrigin = new Point2(
-                FiniteNumber(xElement, "手动原点 X"),
-                FiniteNumber(yElement, "手动原点 Y"));
+                StrictJsonReader.ReadFiniteDouble(xElement, "手动原点 X"),
+                StrictJsonReader.ReadFiniteDouble(yElement, "手动原点 Y"));
         }
         return new WorkpieceSetup
         {
@@ -337,42 +293,71 @@ public sealed class UserStore
                 if (new FileInfo(SettingsPath).Length > 4 * 1024 * 1024) throw new InvalidDataException();
                 using var json = JsonDocument.Parse(File.ReadAllText(SettingsPath));
                 var root = json.RootElement;
-                if (root.ValueKind != JsonValueKind.Object || ReadSetting<int>(root, "schemaVersion") != 1) throw new InvalidDataException();
-                if (TryGetSetting(root, "lastConfig", out var savedConfigElement))
+                if (root.ValueKind != JsonValueKind.Object ||
+                    ReadSetting<int>(root, "schemaVersion") != SettingsMigrator.CurrentSettingsSchemaVersion)
+                    throw new InvalidDataException();
+
+                if (StrictJsonReader.TryGetPropertyCaseInsensitive(root, "lastConfig", out var savedConfigElement))
                 {
                     try
                     {
-                        var parsedConfig = ParameterConfigurationStorage.ReadCompleteConfig(savedConfigElement);
-                        LastConfig = parsedConfig;
+                        LastConfig = SettingsMigrator.ReadOrMigrateConfig(savedConfigElement, out var migrated);
+                        if (migrated)
+                            LoadWarning ??= "上次使用的旧版参数已自动迁移至当前格式；其他有效配置和最近记录已保留。";
                     }
                     catch (Exception e) when (e is JsonException or ArgumentException or InvalidDataException)
                     { LoadWarning ??= "上次使用的参数无效，已恢复默认参数；其他有效配置和最近记录已保留。"; }
                 }
-                if (TryGetSetting(root, "startupConfig", out var startupElement))
+
+                if (StrictJsonReader.TryGetPropertyCaseInsensitive(root, "startupConfig", out var startupElement))
                 {
-                    try { StartupConfig = ParameterConfigurationStorage.ReadCompleteConfig(startupElement); }
+                    try
+                    {
+                        StartupConfig = SettingsMigrator.ReadOrMigrateConfig(startupElement, out var migrated);
+                        if (migrated)
+                            LoadWarning ??= "旧版启动默认参数已自动迁移至当前格式；其他设置保留。";
+                    }
                     catch (Exception e) when (e is JsonException or ArgumentException or InvalidDataException)
                     { LoadWarning ??= "启动默认参数无效，已恢复宝元内置值；其他设置保留。"; }
                 }
+
                 LastView = (ReadSetting<ViewState>(root, "lastView") ?? new()).Sanitize();
                 NcReviewWidth = ReadSetting<double?>(root, "ncReviewWidth") ?? 480;
                 Theme = (LastView with { Theme = ReadSetting<string>(root, "theme") ?? "Default" }).Sanitize().Theme;
                 AdvancedMode = ReadSetting<bool?>(root, "advancedMode") ?? false;
-                if (TryGetSetting(root, "presets", out var savedPresets) && savedPresets.ValueKind == JsonValueKind.Array)
+
+                if (StrictJsonReader.TryGetPropertyCaseInsensitive(root, "presets", out var savedPresets) &&
+                    savedPresets.ValueKind == JsonValueKind.Array)
                 {
                     var validPresets = new List<ParameterPreset>();
                     foreach (var item in savedPresets.EnumerateArray().Take(100))
                     {
+                        if (item.ValueKind != JsonValueKind.Object)
+                        {
+                            LoadWarning ??= "部分已保存配置无效，其他有效配置和最近记录已保留。";
+                            continue;
+                        }
                         ParameterPreset? preset;
                         try
                         {
                             preset = item.Deserialize<ParameterPreset>(TaskStorage.JsonOptions);
-                            if (preset is not null && TryGetSetting(item, "config", out var presetConfig))
-                                preset = preset with { Config = ParameterConfigurationStorage.ReadCompleteConfig(presetConfig) };
+                            if (preset is not null && StrictJsonReader.TryGetPropertyCaseInsensitive(item, "config", out var presetConfig))
+                            {
+                                var parsedConfig = SettingsMigrator.ReadOrMigrateConfig(presetConfig, out var migrated);
+                                if (migrated)
+                                    LoadWarning ??= "部分旧版预设已自动迁移至当前格式；其他有效配置和最近记录已保留。";
+                                preset = preset with { Config = parsedConfig };
+                            }
+                            else
+                            {
+                                preset = null;
+                            }
                         }
                         catch (Exception e) when (e is JsonException or ArgumentException or InvalidDataException)
                         { LoadWarning ??= "部分已保存配置无效，其他有效配置和最近记录已保留。"; continue; }
-                        if (preset is null || string.IsNullOrWhiteSpace(preset.Name) || preset.Name.Trim().Length > 80 || preset.Config is null || preset.Config.GetValidationErrors().Count != 0)
+
+                        if (preset is null || string.IsNullOrWhiteSpace(preset.Name) || preset.Name.Trim().Length > 80 ||
+                            preset.Config is null || preset.Config.GetValidationErrors().Count != 0)
                         { LoadWarning ??= "部分已保存配置无效，其他有效配置和最近记录已保留。"; continue; }
                         validPresets.Add(preset);
                     }
@@ -381,18 +366,45 @@ public sealed class UserStore
                         var name = preset.Name.Trim();
                         if (name.Equals(DefaultPresetName, StringComparison.OrdinalIgnoreCase))
                         { LoadWarning ??= "已保存配置名称无效，已跳过。"; continue; }
-                        if (!presets.Any(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase))) presets.Add(new(name, preset.Config));
+                        if (!presets.Any(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                            presets.Add(new(name, preset.Config));
                     }
                 }
-                if (TryGetSetting(root, "recentTasks", out var recentTasks) && recentTasks.ValueKind == JsonValueKind.Array)
-                    foreach (var recent in recentTasks.EnumerateArray().Where(p => p.ValueKind == JsonValueKind.String).Select(p => p.GetString()!)
-                        .Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).Take(12)) RecentTasks.Add(recent);
+
+                if (StrictJsonReader.TryGetPropertyCaseInsensitive(root, "recentTasks", out var recentTasks) &&
+                    recentTasks.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var recent in recentTasks.EnumerateArray()
+                        .Where(p => p.ValueKind == JsonValueKind.String)
+                        .Select(p => p.GetString()!)
+                        .Where(p => !string.IsNullOrWhiteSpace(p))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .Take(12))
+                    {
+                        RecentTasks.Add(recent);
+                    }
+                }
+
                 TaskDirectoryOverride = ReadDirectoryOverride(ReadSetting<string>(root, "taskDirectory"));
                 NcDirectoryOverride = ReadDirectoryOverride(ReadSetting<string>(root, "ncDirectory"));
                 return;
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or ArgumentException or NullReferenceException or InvalidDataException)
-            { LoadWarning = "上次设置无法读取，已恢复默认参数；原设置文件保留。"; LastConfig = new(); StartupConfig = ConfigurationDefaults.Lnc(); LastView = new(); NcReviewWidth = 480; Theme = "Default"; AdvancedMode = false; TaskDirectoryOverride = null; NcDirectoryOverride = null; presets.Clear(); presets.Add(DefaultPreset); RecentTasks.Clear(); return; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or ArgumentException or InvalidDataException)
+            {
+                LoadWarning = "上次设置无法读取，已恢复默认参数；原设置文件保留。";
+                LastConfig = new();
+                StartupConfig = ConfigurationDefaults.Lnc();
+                LastView = new();
+                NcReviewWidth = 480;
+                Theme = "Default";
+                AdvancedMode = false;
+                TaskDirectoryOverride = null;
+                NcDirectoryOverride = null;
+                presets.Clear();
+                presets.Add(DefaultPreset);
+                RecentTasks.Clear();
+                return;
+            }
         }
     }
 
@@ -405,6 +417,7 @@ public sealed class UserStore
         RecentTasks.Insert(0, path);
         while (RecentTasks.Count > 12) RecentTasks.RemoveAt(RecentTasks.Count - 1);
     }
+
     public void SavePreset(string name, ConversionConfig config)
     {
         name = ParameterConfigurationStorage.ValidateName(name);
@@ -420,6 +433,7 @@ public sealed class UserStore
         if (previous is not null) presets[presets.IndexOf(previous)] = replacement;
         else presets.Add(replacement);
     }
+
     public void RemovePreset(string name)
     {
         name = ParameterConfigurationStorage.ValidateName(name);
@@ -430,6 +444,7 @@ public sealed class UserStore
         SaveSettings(TaskDirectoryOverride, NcDirectoryOverride, candidate);
         presets.Remove(preset);
     }
+
     public void Save()
         => SaveSettings(TaskDirectoryOverride, NcDirectoryOverride);
 
@@ -459,8 +474,9 @@ public sealed class UserStore
     {
         var config = LastConfig is not null && LastConfig.GetValidationErrors().Count == 0 ? LastConfig : ConfigurationDefaults.Lnc();
         var view = (LastView ?? new ViewState()).Sanitize();
-        var data = new SettingsData(1, config, view, Theme,
-            (candidatePresets ?? presets.Where(p => !p.IsBuiltIn).ToArray()).ToArray(), RecentTasks.ToArray(), taskDirectory, ncDirectory, NcReviewWidth, startupConfig ?? StartupConfig, AdvancedMode);
+        var data = new SettingsData(SettingsMigrator.CurrentSettingsSchemaVersion, config, view, Theme,
+            (candidatePresets ?? presets.Where(p => !p.IsBuiltIn).ToArray()).ToArray(), RecentTasks.ToArray(),
+            taskDirectory, ncDirectory, NcReviewWidth, startupConfig ?? StartupConfig, AdvancedMode);
         AtomicFile.WriteText(SettingsPath, JsonSerializer.Serialize(data, TaskStorage.JsonOptions), new UTF8Encoding(false));
     }
 
@@ -472,17 +488,9 @@ public sealed class UserStore
 
     private T? ReadSetting<T>(JsonElement root, string name)
     {
-        if (!TryGetSetting(root, name, out var element) || element.ValueKind == JsonValueKind.Null) return default;
+        if (!StrictJsonReader.TryGetPropertyCaseInsensitive(root, name, out var element) || element.ValueKind == JsonValueKind.Null) return default;
         try { return element.Deserialize<T>(TaskStorage.JsonOptions); }
         catch (JsonException) { LoadWarning ??= "部分上次设置无效，其他有效配置和最近记录已保留。"; return default; }
-    }
-
-    private static bool TryGetSetting(JsonElement root, string name, out JsonElement value)
-    {
-        foreach (var property in root.EnumerateObject())
-            if (property.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) { value = property.Value; return true; }
-        value = default;
-        return false;
     }
 
     private string? ReadDirectoryOverride(string? path)
@@ -494,6 +502,7 @@ public sealed class UserStore
             return null;
         }
     }
+
     private sealed record SettingsData(int SchemaVersion, ConversionConfig LastConfig, ViewState LastView,
         string Theme, ParameterPreset[] Presets, string[] RecentTasks, string? TaskDirectory = null, string? NcDirectory = null,
         double NcReviewWidth = 480, ConversionConfig? StartupConfig = null, bool AdvancedMode = false);

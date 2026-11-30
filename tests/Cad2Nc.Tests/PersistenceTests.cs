@@ -93,6 +93,10 @@ public sealed class PersistenceTests : IDisposable
 
         var reopened = Open();
         Assert.NotNull(reopened.LoadWarning);
+        Assert.True(reopened.LastConfig.Machining.PrioritizePartStability);
+        Assert.True(reopened.StartupConfig.Machining.PrioritizePartStability);
+        var migratedPreset = Assert.Single(reopened.Presets, p => p.Name == "旧配置");
+        Assert.True(migratedPreset.Config.Machining.PrioritizePartStability);
     }
 
     [Fact]
