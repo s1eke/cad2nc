@@ -100,10 +100,14 @@ public sealed class CadGeometryExtractor
             ValidateLineConflicts(sourceLines, minimumIssueLength, token);
             try
             {
-                var noded = UnaryUnionOp.Union(sourceLines.Select(r => (Geometry)r.Line).ToArray());
+                var inputGeometries = options.SnapTolerance > 0
+                    ? SnapNearbyEndpoints(sourceLines, options.SnapTolerance, token)
+                    : sourceLines.Select(r => (Geometry)r.Line).ToArray();
+                var noded = UnaryUnionOp.Union(inputGeometries);
                 if (options.SnapTolerance > 0)
                     noded = UnaryUnionOp.Union(GeometrySnapper.SnapToSelf(noded, options.SnapTolerance, false));
-                if (CountBranches(noded, minimumIssueLength, token) is var branches && branches > 0)
+                var branchSpurTolerance = Math.Max(options.SnapTolerance, minimumIssueLength);
+                if (CountBranches(noded, branchSpurTolerance, token) is var branches && branches > 0)
                     throw new CadImportException($"Machining layer '{layer}' contains {branches} crossing or branching node(s); polygonization would invent cut boundaries.");
                 var polygonizer = new Polygonizer(); polygonizer.Add(noded);
                 var faces = polygonizer.GetPolygons();
@@ -311,6 +315,95 @@ public sealed class CadGeometryExtractor
             DistanceSquared(coordinates[^1], point) <= squaredTolerance;
     }
 
+    // Stitch near-coincident line endpoints (e.g. ULP floating-point gaps at large CAD coordinates)
+    // to a single exact canonical coordinate before UnaryUnionOp / GeometrySnapper.SnapToSelf.
+    // Without this, SnapToSelf can mutually snap both segments onto each other's endpoints and
+    // create microscopic 1e-10 mm triangles or double-edges that look like branching nodes.
+    private Geometry[] SnapNearbyEndpoints(CadLineRecord[] records, double tolerance, CancellationToken token)
+    {
+        var count = records.Length;
+        if (count == 0) return [];
+        var endpointCount = count * 2;
+        var points = new Coordinate[endpointCount];
+        var tree = new STRtree<int>();
+        for (var i = 0; i < count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var coords = records[i].Line.Coordinates;
+            points[i * 2] = coords[0];
+            points[i * 2 + 1] = coords[^1];
+            tree.Insert(new Envelope(coords[0]), i * 2);
+            tree.Insert(new Envelope(coords[^1]), i * 2 + 1);
+        }
+        tree.Build();
+
+        var parent = new int[endpointCount];
+        for (var i = 0; i < endpointCount; i++) parent[i] = i;
+        int Find(int x)
+        {
+            while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+            return x;
+        }
+        void Union(int a, int b)
+        {
+            var ra = Find(a); var rb = Find(b);
+            if (ra == rb) return;
+            if (ra < rb) parent[rb] = ra; else parent[ra] = rb;
+        }
+
+        var tolSq = tolerance * tolerance;
+        long candidates = 0, queryResults = 0;
+        for (var i = 0; i < endpointCount; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var p = points[i];
+            var hits = tree.Query(new Envelope(p.X - tolerance, p.X + tolerance, p.Y - tolerance, p.Y + tolerance));
+            queryResults += hits.Count;
+            if (queryResults > options.Limits.MaxTopologyQueryResults)
+                throw new CadImportException("Linework spatial queries exceed the safe topology budget.");
+            foreach (var j in hits)
+            {
+                if (j <= i) continue;
+                if (++candidates > options.Limits.MaxTopologyCandidates)
+                    throw new CadImportException("Linework spatial candidates exceed the safe topology budget.");
+                if (DistanceSquared(p, points[j]) <= tolSq) Union(i, j);
+            }
+        }
+
+        // Guard against chaining: only collapse an endpoint onto its cluster root if
+        // the root is itself within tolerance (prevents drift across long chains of micro-gaps).
+        var canonical = new Coordinate[endpointCount];
+        for (var i = 0; i < endpointCount; i++)
+        {
+            var root = Find(i);
+            canonical[i] = DistanceSquared(points[i], points[root]) <= tolSq ? points[root] : points[i];
+        }
+
+        var geometries = new List<Geometry>(count);
+        for (var i = 0; i < count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var source = records[i].Line.Coordinates;
+            var newStart = canonical[i * 2];
+            var newEnd = canonical[i * 2 + 1];
+            if (source[0].Equals2D(newStart) && source[^1].Equals2D(newEnd))
+            {
+                geometries.Add(records[i].Line);
+                continue;
+            }
+            var updated = new List<Coordinate>(source.Length);
+            for (var k = 0; k < source.Length; k++)
+            {
+                var pt = k == 0 ? newStart : k == source.Length - 1 ? newEnd : source[k];
+                if (updated.Count == 0 || !updated[^1].Equals2D(pt))
+                    updated.Add(pt.Copy());
+            }
+            if (updated.Count >= 2)
+                geometries.Add(factory.CreateLineString(updated.ToArray()));
+        }
+        return geometries.ToArray();
+    }
+
     private static double DistanceSquared(Coordinate first, Coordinate second)
     {
         var x = first.X - second.X; var y = first.Y - second.Y;
@@ -329,8 +422,13 @@ public sealed class CadGeometryExtractor
     {
         // UnaryUnionOp + SnapToSelf have already noded all intersections to exact
         // shared endpoint coordinates. Count only topological LineString endpoints
-        // so closely spaced vertices near acute corners never merge into false branches.
-        var degree = new Dictionary<(double X, double Y), int>();
+        // so closely spaced vertices near acute corners never merge into false branches,
+        // and prune dead-end leaf spurs within tolerance (e.g. sub-micron ULP overshoots
+        // left behind when snapping endpoints at large CAD coordinates onto adjacent segments).
+        // Chords and real T-junctions are unaffected because chords have no degree-1 leaves
+        // and real branches exceed tolerance.
+        var edges = new List<((double X, double Y) Start, (double X, double Y) End, double Length)>();
+        var incident = new Dictionary<(double X, double Y), List<int>>();
         foreach (var line in Lines(geometry))
         {
             token.ThrowIfCancellationRequested();
@@ -338,9 +436,46 @@ public sealed class CadGeometryExtractor
             if (coordinates.Length < 2 || line.Length <= 0) continue;
             var start = (coordinates[0].X, coordinates[0].Y);
             var end = (coordinates[^1].X, coordinates[^1].Y);
-            degree[start] = degree.GetValueOrDefault(start) + 1;
-            degree[end] = degree.GetValueOrDefault(end) + 1;
+            var index = edges.Count;
+            edges.Add((start, end, line.Length));
+            if (!incident.TryGetValue(start, out var startEdges)) incident[start] = startEdges = [];
+            startEdges.Add(index);
+            if (!incident.TryGetValue(end, out var endEdges)) incident[end] = endEdges = [];
+            endEdges.Add(index);
         }
+
+        var degree = new Dictionary<(double X, double Y), int>(incident.Count);
+        var prunedDepth = new Dictionary<(double X, double Y), double>(incident.Count);
+        var queue = new Queue<(double X, double Y)>();
+        foreach (var (node, nodeEdges) in incident)
+        {
+            degree[node] = nodeEdges.Count;
+            if (nodeEdges.Count == 1) queue.Enqueue(node);
+        }
+
+        var removed = new bool[edges.Count];
+        while (queue.Count > 0)
+        {
+            token.ThrowIfCancellationRequested();
+            var node = queue.Dequeue();
+            if (degree[node] != 1) continue;
+            var edgeIndex = -1;
+            foreach (var candidate in incident[node])
+            {
+                if (!removed[candidate]) { edgeIndex = candidate; break; }
+            }
+            if (edgeIndex < 0) continue;
+            var edge = edges[edgeIndex];
+            var branchLength = prunedDepth.GetValueOrDefault(node) + edge.Length;
+            if (branchLength > tolerance) continue;
+            removed[edgeIndex] = true;
+            var other = edge.Start == node ? edge.End : edge.Start;
+            degree[node]--;
+            degree[other]--;
+            prunedDepth[other] = Math.Max(prunedDepth.GetValueOrDefault(other), branchLength);
+            if (degree[other] == 1) queue.Enqueue(other);
+        }
+
         return degree.Values.Count(d => d > 2);
     }
 

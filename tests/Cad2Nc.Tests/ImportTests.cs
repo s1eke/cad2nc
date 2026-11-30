@@ -77,6 +77,68 @@ public sealed class ImportTests
     }
 
     [Fact]
+    public void LargeCoordinateMicroSnapOvershootSpurDoesNotTriggerFalseBranching()
+    {
+        // Reproduces real-world AutoCAD drawings at large coordinates (~6e5 mm) where
+        // a 1-ULP endpoint overshoot causes SnapToSelf to insert a vertex on the adjacent
+        // segment and leave behind a picometre-scale dead-end dangle.
+        var drawing = Drawing();
+        const double x0 = 594954.56500000006;
+        const double x1 = 595212.56499999994;
+        const double y0 = 62521.764999999999;
+        const double y1 = 63115.764999999999;
+        drawing.Entities.Add(new Line { StartPoint = new(x0, y0, 0), EndPoint = new(x0, y1, 0) });
+        drawing.Entities.Add(new Line { StartPoint = new(x0, y1, 0), EndPoint = new(x1, y1, 0) });
+        drawing.Entities.Add(new Line { StartPoint = new(x1, y1, 0), EndPoint = new(x1, 62521.764999999992, 0) });
+        drawing.Entities.Add(new Line { StartPoint = new(x1, y0, 0), EndPoint = new(x0, y0, 0) });
+
+        var result = Extract(drawing);
+        var contour = Assert.Single(result.Document.Contours);
+        Assert.Equal(258 * 594, contour.Area, 2);
+        Assert.DoesNotContain(result.Diagnostics, d => d.Code == "geometry.open_linework");
+    }
+
+    [Fact]
+    public void LargeCoordinateRotatedLinesAndTangentArcsWithUlpGapsImportCleanly()
+    {
+        // Reproduces large-coordinate (~6e5 mm) CAD drawings with 45-degree rotated
+        // mortise slots and rounded-corner tangent arcs whose endpoints differ by ~1e-10 mm.
+        // Without endpoint stitching before SnapToSelf, mutual vertex-to-segment snapping
+        // turns those sub-nanometre gaps into microscopic branching triangles.
+        var drawing = Drawing();
+        // 45-degree rotated 30x18 rectangle with 1e-10 mm corner gaps at X ~ 594900
+        drawing.Entities.Add(new Line { StartPoint = new(594930.5122000001, 62691.7269000001, 0), EndPoint = new(594917.7843, 62678.9990, 0) });
+        drawing.Entities.Add(new Line { StartPoint = new(594909.2990, 62712.9401, 0), EndPoint = new(594896.5711, 62700.2122, 0) });
+        drawing.Entities.Add(new Line { StartPoint = new(594896.5711000001, 62700.2122000001, 0), EndPoint = new(594917.7843000001, 62678.9990000001, 0) });
+        drawing.Entities.Add(new Line { StartPoint = new(594909.2990000001, 62712.9401000001, 0), EndPoint = new(594930.5122, 62691.7269, 0) });
+
+        // Rounded rectangle (262 straight sides + R20 quarter-circle arcs) at X ~ 595000 with 1e-11 mm gaps
+        const double xL = 594865.0721, xR = 595167.0721, yB = 62442.4390, yT = 62744.4390, r = 20;
+        drawing.Entities.Add(new Line { StartPoint = new(xL + r, yT, 0), EndPoint = new(xR - r, yT + 1e-11, 0) });
+        drawing.Entities.Add(new Line { StartPoint = new(xR + 1e-11, yT - r, 0), EndPoint = new(xR, yB + r, 0) });
+        drawing.Entities.Add(new Line { StartPoint = new(xR - r, yB, 0), EndPoint = new(xL + r, yB - 1e-11, 0) });
+        drawing.Entities.Add(new Line { StartPoint = new(xL - 1e-11, yB + r, 0), EndPoint = new(xL, yT - r, 0) });
+        drawing.Entities.Add(new Arc { Center = new(xL + r, yT - r, 0), Radius = r, StartAngle = Math.PI / 2, EndAngle = Math.PI });
+        drawing.Entities.Add(new Arc { Center = new(xL + r, yB + r, 0), Radius = r, StartAngle = Math.PI, EndAngle = 1.5 * Math.PI });
+        drawing.Entities.Add(new Arc { Center = new(xR - r, yB + r, 0), Radius = r, StartAngle = 1.5 * Math.PI, EndAngle = 0 });
+        drawing.Entities.Add(new Arc { Center = new(xR - r, yT - r, 0), Radius = r, StartAngle = 0, EndAngle = Math.PI / 2 });
+
+        var result = Extract(drawing);
+        Assert.Equal(2, result.Document.Contours.Length);
+        Assert.DoesNotContain(result.Diagnostics, d => d.Code == "geometry.open_linework");
+    }
+
+    [Fact]
+    public void SpurExceedingSnapToleranceStillRejectsBranching()
+    {
+        var drawing = Drawing();
+        drawing.Entities.Add(Rectangle(height: 10));
+        drawing.Entities.Add(new Line { StartPoint = new(10, 5, 0), EndPoint = new(10.05, 5, 0) });
+
+        Assert.Contains("branching", Assert.Throws<CadImportException>(() => Extract(drawing)).Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void NearIntersectionAtOnlyOneLineEndpointStillRejectsCrossing()
     {
         var drawing = Drawing();
