@@ -1,7 +1,9 @@
+using System.Globalization;
 using ACadSharp.Entities;
 using ACadSharp.Tables;
 using CSMath;
 using NetTopologySuite.Geometries;
+using NetTopologySuite.Operation.Valid;
 
 namespace Cad2Nc.Core;
 
@@ -49,15 +51,27 @@ internal sealed class CadEntityFlattener
     // Finer machining curves keep chord-corner artifacts compatible with the 0.001 mm
     // NC grid and conservative cutter-envelope/narrow-feature checks.
     private const double CurvePrecisionCap = 0.01;
+    private const string ResourceLimitKey = "Cad2Nc.ResourceLimit";
     private readonly ImportOptions options;
     private readonly CancellationToken cancellationToken;
     private readonly GeometryFactory factory = new();
     private readonly List<CadLineRecord> lines = [];
+    private readonly List<Diagnostic> diagnostics = [];
     private readonly Dictionary<string, int> ignored = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> degenerateSkippedByType = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> proxySkipped = new(StringComparer.Ordinal);
+    private readonly HashSet<string> unresolvedXrefNames = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SelfIntersectionAggregate> selfIntersectingByLayer = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Layer, string Type), InvalidEntityAggregate> invalidEntitiesByLayerType = new();
     private int visitedEntities, vertexCount, closedCount;
+    private int unresolvedXrefCount, splineFitDeduplicatedCount, backtrackCleanedCount;
     private double minZ = double.PositiveInfinity, maxZ = double.NegativeInfinity;
     public IReadOnlyDictionary<string, int> Ignored => ignored;
+    public IReadOnlyList<Diagnostic> Diagnostics => diagnostics;
     public double Elevation => double.IsFinite(minZ) ? (minZ + maxZ) * .5 : 0;
+
+    private sealed record SelfIntersectionAggregate(string FirstType, ulong FirstHandle, double FirstX, double FirstY, int Count);
+    private sealed record InvalidEntityAggregate(ulong FirstHandle, string FirstReason, int Count);
 
     public CadEntityFlattener(ImportOptions options, CancellationToken cancellationToken)
     {
@@ -71,22 +85,185 @@ internal sealed class CadEntityFlattener
         var blocks = new HashSet<BlockRecord>(ReferenceEqualityComparer.Instance);
         var defaultLayer = document.Layers.FirstOrDefault(l => l.Name == "0");
         foreach (var entity in document.Entities) Expand(entity, transform, "0", defaultLayer, blocks, 0);
-        if (maxZ - minZ > ZTolerance)
+        if (double.IsFinite(minZ) && double.IsFinite(maxZ) && maxZ - minZ > ZTolerance && !options.TolerantRecovery)
             throw new CadImportException("Machining entities lie on multiple Z planes; partial NC output is not allowed.");
+        FlushDiagnostics();
         return lines;
     }
 
     private double ZTolerance => Math.Max(1e-6, Math.Max(options.FlatteningTolerance, options.SnapTolerance));
     private double CurveTolerance => Math.Min(options.FlatteningTolerance, CurvePrecisionCap);
 
+    private static void ThrowResourceLimit(string message)
+    {
+        var ex = new CadImportException(message);
+        ex.Data[ResourceLimitKey] = true;
+        throw ex;
+    }
+
+    private static bool IsResourceLimit(CadImportException ex) =>
+        ex.Data.Contains(ResourceLimitKey);
+
     private static bool IsLayerHidden(Layer? layer) =>
         layer is not null && (!layer.IsOn || layer.Flags.HasFlag(LayerFlags.Frozen));
+
+    private static string FormatZDelta(double delta) =>
+        delta >= 0.01
+            ? delta.ToString("F2", CultureInfo.InvariantCulture)
+            : delta.ToString("G4", CultureInfo.InvariantCulture);
+
+    private void RecordDegenerateSkipped(string type)
+    {
+        var key = string.IsNullOrWhiteSpace(type) ? "ENTITY" : type;
+        degenerateSkippedByType[key] = degenerateSkippedByType.GetValueOrDefault(key) + 1;
+    }
+
+    private void RecordUnresolvedXref(string? blockName, string? xrefPath)
+    {
+        unresolvedXrefCount++;
+        var label = !string.IsNullOrWhiteSpace(blockName)
+            ? blockName
+            : !string.IsNullOrWhiteSpace(xrefPath) ? Path.GetFileName(xrefPath) : null;
+        if (!string.IsNullOrWhiteSpace(label) && unresolvedXrefNames.Count < 16)
+            unresolvedXrefNames.Add(label);
+    }
+
+    private void RecordProxySkipped(string type)
+    {
+        var key = string.IsNullOrWhiteSpace(type) ? "PROXY" : type;
+        proxySkipped[key] = proxySkipped.GetValueOrDefault(key) + 1;
+    }
+
+    private void RecordSelfIntersectingSkipped(string layer, string type, ulong handle, double x, double y)
+    {
+        if (selfIntersectingByLayer.TryGetValue(layer, out var existing))
+            selfIntersectingByLayer[layer] = existing with { Count = existing.Count + 1 };
+        else
+            selfIntersectingByLayer[layer] = new(type, handle, x, y, 1);
+    }
+
+    private void RecordInvalidEntitySkipped(string layer, string type, ulong handle, string reason)
+    {
+        var key = (layer, type);
+        if (invalidEntitiesByLayerType.TryGetValue(key, out var existing))
+            invalidEntitiesByLayerType[key] = existing with { Count = existing.Count + 1 };
+        else
+            invalidEntitiesByLayerType[key] = new(handle, reason, 1);
+    }
+
+    private void FlushDiagnostics()
+    {
+        diagnostics.Clear();
+        if (options.TolerantRecovery && double.IsFinite(minZ) && double.IsFinite(maxZ) && maxZ - minZ > ZTolerance)
+        {
+            diagnostics.Add(new(
+                "geometry.multi_z_projected",
+                $"图纸包含多个不同 Z 标高（差值 {FormatZDelta(maxZ - minZ)} mm），已按 2D 开料投影到 XY 平面；请核对预览并确认加工深度。",
+                DiagnosticSeverity.Warning,
+                RequiresConfirmation: true));
+        }
+
+        if (unresolvedXrefCount > 0)
+        {
+            var message = unresolvedXrefNames.Count > 0
+                ? $"已跳过未解析的外部参照（XREF）图块（{string.Join("、", unresolvedXrefNames.Order(StringComparer.Ordinal).Take(5))}），请确认不包含待加工轮廓。"
+                : "已跳过未解析的外部参照（XREF）图块，请确认不包含待加工轮廓。";
+            diagnostics.Add(new(
+                "geometry.unresolved_xref",
+                message,
+                DiagnosticSeverity.Warning,
+                RequiresConfirmation: true,
+                Count: unresolvedXrefCount));
+        }
+
+        if (proxySkipped.Count > 0)
+        {
+            var total = proxySkipped.Values.Sum();
+            var summary = string.Join("，", proxySkipped
+                .OrderByDescending(p => p.Value)
+                .ThenBy(p => p.Key, StringComparer.Ordinal)
+                .Take(8)
+                .Select(p => $"{p.Key} × {p.Value}"));
+            diagnostics.Add(new(
+                "geometry.proxy_skipped",
+                $"已跳过不支持的代理/扩展实体（如天正或自定义对象）：{summary}；请确认不包含待加工轮廓。",
+                DiagnosticSeverity.Warning,
+                RequiresConfirmation: true,
+                Count: total));
+        }
+
+        foreach (var (layer, agg) in selfIntersectingByLayer
+            .OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(p => p.Key, StringComparer.Ordinal))
+        {
+            var xText = agg.FirstX.ToString("F2", CultureInfo.InvariantCulture);
+            var yText = agg.FirstY.ToString("F2", CultureInfo.InvariantCulture);
+            var message = agg.Count == 1
+                ? $"图层「{layer}」实体 {agg.FirstType} ({agg.FirstHandle:X}) 存在自交（位于 ({xText}, {yText})），已隔离跳过，请对照原图确认。"
+                : $"图层「{layer}」共 {agg.Count} 个实体存在自交（首个为 {agg.FirstType} ({agg.FirstHandle:X})，位于 ({xText}, {yText})），已隔离跳过，请对照原图确认。";
+            diagnostics.Add(new(
+                "geometry.self_intersecting_skipped",
+                message,
+                DiagnosticSeverity.Warning,
+                RequiresConfirmation: true,
+                Count: agg.Count));
+        }
+
+        foreach (var ((layer, type), agg) in invalidEntitiesByLayerType
+            .OrderBy(p => p.Key.Layer, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(p => p.Key.Layer, StringComparer.Ordinal)
+            .ThenBy(p => p.Key.Type, StringComparer.Ordinal))
+        {
+            var message = agg.Count == 1
+                ? $"图层「{layer}」实体 {type} ({agg.FirstHandle:X}) 几何无效（{agg.FirstReason}），已跳过，请对照原图确认。"
+                : $"图层「{layer}」共 {agg.Count} 个 {type} 实体几何无效（首个 {agg.FirstHandle:X}：{agg.FirstReason}），已跳过，请对照原图确认。";
+            diagnostics.Add(new(
+                "geometry.invalid_entity_skipped",
+                message,
+                DiagnosticSeverity.Warning,
+                RequiresConfirmation: true,
+                Count: agg.Count));
+        }
+
+        if (degenerateSkippedByType.Count > 0)
+        {
+            var total = degenerateSkippedByType.Values.Sum();
+            var summary = string.Join("，", degenerateSkippedByType
+                .OrderByDescending(p => p.Value)
+                .ThenBy(p => p.Key, StringComparer.Ordinal)
+                .Take(8)
+                .Select(p => $"{p.Key} × {p.Value}"));
+            diagnostics.Add(new(
+                "geometry.degenerate_skipped",
+                $"已跳过 {total} 处零长度或退化几何体（{summary}）。",
+                DiagnosticSeverity.Information,
+                Count: total));
+        }
+
+        if (splineFitDeduplicatedCount > 0)
+        {
+            diagnostics.Add(new(
+                "geometry.spline_fit_deduplicated",
+                $"已合并样条曲线中 {splineFitDeduplicatedCount} 处重合拟合点。",
+                DiagnosticSeverity.Information,
+                Count: splineFitDeduplicatedCount));
+        }
+
+        if (backtrackCleanedCount > 0)
+        {
+            diagnostics.Add(new(
+                "geometry.backtrack_cleaned",
+                $"已清理多段线中 {backtrackCleanedCount} 处零宽折返尖刺。",
+                DiagnosticSeverity.Information,
+                Count: backtrackCleanedCount));
+        }
+    }
 
     private void Expand(Entity entity, CadTransform transform, string inheritedLayer, Layer? inheritedLayerRecord, HashSet<BlockRecord> visiting, int depth)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (++visitedEntities > options.Limits.MaxMachiningEntities)
-            throw new CadImportException("Drawing exceeds the machining entities resource limit.");
+            ThrowResourceLimit("Drawing exceeds the machining entities resource limit.");
         if (entity.IsInvisible) return;
         var ownLayer = entity.Layer;
         var effectiveLayer = ownLayer is null || ownLayer.Name == "0"
@@ -94,20 +271,49 @@ internal sealed class CadEntityFlattener
             : ownLayer;
         var layer = effectiveLayer?.Name ?? inheritedLayer;
         if (IsLayerHidden(effectiveLayer)) return;
-        if (entity is Insert insert)
+
+        try
         {
-            var block = insert.Block;
-            if (block is null || ((int)block.BlockEntity.Flags & 12) != 0 || block.IsUnloaded ||
-                !string.IsNullOrWhiteSpace(block.BlockEntity.XRefPath))
+            if (entity is Insert insert)
+            {
+                ExpandInsert(insert, transform, layer, effectiveLayer, visiting, depth);
+                return;
+            }
+
+            ExpandPrimitive(entity, transform, layer);
+        }
+        catch (CadImportException ex) when (options.TolerantRecovery && !IsResourceLimit(ex))
+        {
+            var type = string.IsNullOrWhiteSpace(entity.ObjectName) ? entity.GetType().Name : entity.ObjectName;
+            RecordInvalidEntitySkipped(layer, type, entity.Handle, ex.Message);
+        }
+    }
+
+    private void ExpandInsert(Insert insert, CadTransform transform, string layer, Layer? effectiveLayer, HashSet<BlockRecord> visiting, int depth)
+    {
+        var block = insert.Block;
+        if (block is null || ((int)block.BlockEntity.Flags & 12) != 0 || block.IsUnloaded ||
+            !string.IsNullOrWhiteSpace(block.BlockEntity.XRefPath))
+        {
+            if (!options.TolerantRecovery)
                 throw new CadImportException($"Unresolved external-reference INSERT {insert.Handle:X}.");
-            if (depth >= options.Limits.MaxInsertDepth || !visiting.Add(block))
-                throw new CadImportException($"Cyclic or excessively nested INSERT {insert.Handle:X}.");
+            RecordUnresolvedXref(block?.Name, block?.BlockEntity.XRefPath);
+            return;
+        }
+        if (depth >= options.Limits.MaxInsertDepth || !visiting.Add(block))
+            ThrowResourceLimit($"Cyclic or excessively nested INSERT {insert.Handle:X}.");
+        try
+        {
             if (new[] { insert.XScale, insert.YScale, insert.ZScale }.Any(v => !double.IsFinite(v) || v == 0))
                 throw new CadImportException($"Invalid scale in INSERT {insert.Handle:X}.");
             var rows = Math.Max(1, (int)insert.RowCount);
             var columns = Math.Max(1, (int)insert.ColumnCount);
             if ((long)rows * columns > options.Limits.MaxMachiningEntities)
-                throw new CadImportException("INSERT array exceeds the machining entities resource limit.");
+                ThrowResourceLimit("INSERT array exceeds the machining entities resource limit.");
+            if (!double.IsFinite(insert.Rotation) ||
+                (rows > 1 && !double.IsFinite(insert.RowSpacing)) ||
+                (columns > 1 && !double.IsFinite(insert.ColumnSpacing)))
+                throw new CadImportException($"Invalid placement in INSERT {insert.Handle:X}.");
             var placement = transform.Then(CadTransform.Ocs(insert.Normal))
                 .Then(CadTransform.Translation(CadVector.From(insert.InsertPoint)))
                 .Then(CadTransform.Rotation(insert.Rotation));
@@ -120,12 +326,18 @@ internal sealed class CadEntityFlattener
                     .Then(CadTransform.Translation(CadVector.From(block.BlockEntity.BasePoint) * -1));
                 foreach (var child in block.Entities) Expand(child, cell, layer, effectiveLayer, visiting, depth + 1);
             }
-            visiting.Remove(block);
-            return;
         }
+        finally
+        {
+            visiting.Remove(block);
+        }
+    }
 
+    private void ExpandPrimitive(Entity entity, CadTransform transform, string layer)
+    {
         List<CadVector>? points;
         var closed = false;
+        var recordedDegenerate = false;
         switch (entity)
         {
             case Line line:
@@ -150,7 +362,7 @@ internal sealed class CadEntityFlattener
                 CheckControlCount(polyline.Vertices.Count);
                 closed = polyline.IsClosed;
                 points = PolylinePoints(polyline.Vertices.Select(v => (new CadVector(v.Location.X, v.Location.Y, polyline.Elevation), v.Bulge)).ToArray(),
-                    closed, transform.Then(CadTransform.Ocs(polyline.Normal)));
+                    closed, transform.Then(CadTransform.Ocs(polyline.Normal)), entity.ObjectName, ref recordedDegenerate);
                 break;
             case Polyline2D polyline:
                 CheckControlCount(polyline.Vertices.Count);
@@ -165,7 +377,7 @@ internal sealed class CadEntityFlattener
                     : polyline.Vertices)
                     .Select(v => (new CadVector(v.Location.X, v.Location.Y, polyline.Elevation), v.Bulge))
                     .ToArray();
-                points = PolylinePoints(vertices2d, closed, transform.Then(CadTransform.Ocs(polyline.Normal)));
+                points = PolylinePoints(vertices2d, closed, transform.Then(CadTransform.Ocs(polyline.Normal)), entity.ObjectName, ref recordedDegenerate);
                 break;
             case Polyline3D polyline:
                 CheckControlCount(polyline.Vertices.Count);
@@ -180,28 +392,106 @@ internal sealed class CadEntityFlattener
                 break;
             default:
                 var type = entity.ObjectName;
+                if (string.IsNullOrWhiteSpace(type))
+                    type = entity is UnknownEntity unknown && !string.IsNullOrWhiteSpace(unknown.DxfClass?.DxfName)
+                        ? unknown.DxfClass.DxfName
+                        : entity.GetType().Name;
+                var isUnknownOrProxy = entity is UnknownEntity or ProxyEntity ||
+                    type.Contains("UNKNOWN", StringComparison.OrdinalIgnoreCase) ||
+                    type.Contains("PROXY", StringComparison.OrdinalIgnoreCase);
                 // Unknown/proxy entities may contain a machining boundary; never silently drop them.
-                if (type.Contains("UNKNOWN", StringComparison.OrdinalIgnoreCase) || type.Contains("PROXY", StringComparison.OrdinalIgnoreCase))
-                    throw new CadImportException($"Unsupported machining entity {type} {entity.Handle:X}; source geometry must be resolved before import.");
+                if (isUnknownOrProxy)
+                {
+                    if (!options.TolerantRecovery)
+                        throw new CadImportException($"Unsupported machining entity {type} {entity.Handle:X}; source geometry must be resolved before import.");
+                    RecordProxySkipped(type);
+                    return;
+                }
                 ignored[type] = ignored.GetValueOrDefault(type) + 1;
                 return;
         }
-        AddLine(points, closed, layer, entity.ObjectName, entity.Handle);
+        AddLine(points, closed, layer, entity.ObjectName, entity.Handle, recordedDegenerate);
     }
 
     private void CheckControlCount(int count)
     {
         if (count > options.Limits.MaxEntityVertices)
-            throw new CadImportException("CAD entity exceeds the control vertex resource limit.");
+            ThrowResourceLimit("CAD entity exceeds the control vertex resource limit.");
     }
 
-    private void AddLine(List<CadVector> points, bool closed, string layer, string type, ulong handle)
+    private static bool WithinBacktrackTolerance(Coordinate a, Coordinate b)
     {
-        if (points.Count < 2) throw new CadImportException($"{type} {handle:X} produced no path.");
+        var dx = a.X - b.X;
+        var dy = a.Y - b.Y;
+        return dx * dx + dy * dy <= 1e-18;
+    }
+
+    private List<Coordinate> CleanBacktracks(List<Coordinate> coordinates)
+    {
+        var cleaned = new List<Coordinate>(coordinates.Count);
+        var removed = 0;
+        foreach (var pt in coordinates)
+        {
+            if (cleaned.Count > 0 && WithinBacktrackTolerance(cleaned[^1], pt))
+                continue;
+            if (cleaned.Count >= 2 && WithinBacktrackTolerance(cleaned[^2], pt))
+            {
+                cleaned.RemoveAt(cleaned.Count - 1);
+                removed++;
+                continue;
+            }
+            cleaned.Add(pt);
+        }
+
+        var isRing = cleaned.Count >= 4 && WithinBacktrackTolerance(cleaned[0], cleaned[^1]);
+        if (isRing)
+        {
+            var start = 0;
+            var end = cleaned.Count - 1;
+            while (end - start >= 3 && WithinBacktrackTolerance(cleaned[start + 1], cleaned[end - 1]))
+            {
+                start++;
+                end--;
+                removed++;
+            }
+            if (start > 0)
+                cleaned = cleaned.GetRange(start, end - start + 1);
+            if (cleaned.Count == 3 && WithinBacktrackTolerance(cleaned[0], cleaned[^1]))
+            {
+                cleaned.RemoveRange(1, 2);
+                removed++;
+            }
+            else if (cleaned.Count >= 4 && !cleaned[0].Equals2D(cleaned[^1]))
+            {
+                cleaned[^1] = cleaned[0].Copy();
+            }
+        }
+        else if (cleaned.Count == 3 && WithinBacktrackTolerance(cleaned[0], cleaned[^1]))
+        {
+            cleaned.RemoveRange(1, 2);
+            removed++;
+        }
+
+        if (removed > 0) backtrackCleanedCount += removed;
+        return cleaned;
+    }
+
+    private void AddLine(List<CadVector> points, bool closed, string layer, string type, ulong handle, bool recordedDegenerate = false)
+    {
+        if (points.Count == 0)
+        {
+            if (!recordedDegenerate) RecordDegenerateSkipped(type);
+            return;
+        }
         ValidateBounds(points);
+        if (points.Count < 2)
+        {
+            if (!recordedDegenerate) RecordDegenerateSkipped(type);
+            return;
+        }
         var zlo = points.Min(p => p.Z); var zhi = points.Max(p => p.Z);
-        if (zhi - zlo > ZTolerance) throw new CadImportException($"Non-planar {type} {handle:X} cannot be projected to XY.");
-        minZ = Math.Min(minZ, zlo); maxZ = Math.Max(maxZ, zhi);
+        if (zhi - zlo > ZTolerance && !options.TolerantRecovery)
+            throw new CadImportException($"Non-planar {type} {handle:X} cannot be projected to XY.");
         var coordinates = new List<Coordinate>(points.Count + 1);
         foreach (var p in points)
         {
@@ -209,25 +499,41 @@ internal sealed class CadEntityFlattener
                 coordinates.Add(new Coordinate(p.X, p.Y));
         }
         if (closed && coordinates.Count > 2 && !coordinates[0].Equals2D(coordinates[^1])) coordinates.Add(coordinates[0].Copy());
-        if (coordinates.Count < 2) throw new CadImportException($"Degenerate {type} {handle:X} produced no path.");
-        if (closed && ++closedCount > options.Limits.MaxClosedContours) throw new CadImportException("Drawing exceeds the closed contours resource limit.");
+        if (options.TolerantRecovery && coordinates.Count >= 3)
+            coordinates = CleanBacktracks(coordinates);
+        if (coordinates.Count < 2)
+        {
+            if (!recordedDegenerate) RecordDegenerateSkipped(type);
+            return;
+        }
+        minZ = Math.Min(minZ, zlo); maxZ = Math.Max(maxZ, zhi);
+        if (closed && ++closedCount > options.Limits.MaxClosedContours)
+            ThrowResourceLimit("Drawing exceeds the closed contours resource limit.");
         ReserveVertices(coordinates.Count);
         var geometry = factory.CreateLineString(coordinates.ToArray());
-        if (!geometry.IsSimple) throw new CadImportException($"Self-intersecting {type} {handle:X} on layer '{layer}'.");
+        if (!geometry.IsSimple)
+        {
+            if (!options.TolerantRecovery)
+                throw new CadImportException($"Self-intersecting {type} {handle:X} on layer '{layer}'.");
+            var location = IsSimpleOp.GetNonSimpleLocation(geometry) ?? geometry.EnvelopeInternal.Centre;
+            RecordSelfIntersectingSkipped(layer, type, handle, location.X, location.Y);
+            return;
+        }
         if (geometry.Length > 1e-9) lines.Add(new(layer, type, handle.ToString("X"), geometry));
+        else if (!recordedDegenerate) RecordDegenerateSkipped(type);
     }
 
     private void ReserveVertices(int count)
     {
         if (count > options.Limits.MaxEntityVertices || (long)vertexCount + count > options.Limits.MaxDocumentVertices)
-            throw new CadImportException("Drawing exceeds the flattened vertices resource limit.");
+            ThrowResourceLimit("Drawing exceeds the flattened vertices resource limit.");
         vertexCount += count;
     }
 
     private void CheckPendingVertices(int count)
     {
         if (count > options.Limits.MaxEntityVertices || (long)vertexCount + count > options.Limits.MaxDocumentVertices)
-            throw new CadImportException("Drawing exceeds the flattened vertices resource limit.");
+            ThrowResourceLimit("Drawing exceeds the flattened vertices resource limit.");
     }
 
     private void ValidateBounds(IEnumerable<CadVector> points)
@@ -279,14 +585,21 @@ internal sealed class CadEntityFlattener
             }
         }
         ValidateBounds(extrema);
-        if (extrema.Max(p => p.Z) - extrema.Min(p => p.Z) > ZTolerance)
-            throw new CadImportException("Non-planar curve cannot be projected to XY.");
+        var zExtremaLo = extrema.Min(p => p.Z);
+        var zExtremaHi = extrema.Max(p => p.Z);
+        if (zExtremaHi - zExtremaLo > ZTolerance)
+        {
+            if (!options.TolerantRecovery)
+                throw new CadImportException("Non-planar curve cannot be projected to XY.");
+            minZ = Math.Min(minZ, zExtremaLo);
+            maxZ = Math.Max(maxZ, zExtremaHi);
+        }
         var radiusBound = Math.Sqrt(u.Length * u.Length + v.Length * v.Length);
         var step = Math.Min(Math.PI / 2, 2 * Math.Acos(Math.Clamp(1 - CurveTolerance / Math.Max(radiusBound, 1e-300), -1, 1)));
-        if (!(step > 0)) throw new CadImportException("Curve requires too many flattened vertices.");
+        if (!(step > 0)) ThrowResourceLimit("Curve requires too many flattened vertices.");
         var required = Math.Ceiling(Math.Abs(sweep) / step);
         if (!double.IsFinite(required) || required + 1 > options.Limits.MaxEntityVertices)
-            throw new CadImportException("Curve exceeds the flattened vertices resource limit.");
+            ThrowResourceLimit("Curve exceeds the flattened vertices resource limit.");
         var segments = Math.Max(1, (int)required);
         CheckPendingVertices(segments + 1 + extremaFractions.Count);
         var fullCircle = Math.Abs(Math.Abs(sweep) - Math.Tau) < 1e-12;
@@ -343,9 +656,15 @@ internal sealed class CadEntityFlattener
         return result;
     }
 
-    private List<CadVector> PolylinePoints((CadVector Point, double Bulge)[] vertices, bool closed, CadTransform transform)
+    private List<CadVector> PolylinePoints((CadVector Point, double Bulge)[] vertices, bool closed, CadTransform transform, string type, ref bool recordedDegenerate)
     {
-        if (vertices.Length < 2) throw new CadImportException("POLYLINE produced no path.");
+        if (vertices.Length == 0) return [];
+        if (vertices.Length == 1)
+        {
+            var single = transform.Point(vertices[0].Point);
+            ValidateBounds([single]);
+            return [single];
+        }
         ValidateBounds(vertices.Select(v => transform.Point(v.Point)));
         var result = new List<CadVector> { transform.Point(vertices[0].Point) };
         var segmentCount = closed ? vertices.Length : vertices.Length - 1;
@@ -357,7 +676,13 @@ internal sealed class CadEntityFlattener
             else
             {
                 var chord = b - a; var length = Math.Sqrt(chord.X * chord.X + chord.Y * chord.Y);
-                if (length <= 1e-12) throw new CadImportException("Non-zero POLYLINE bulge has coincident endpoints.");
+                if (length <= 1e-12)
+                {
+                    RecordDegenerateSkipped(type);
+                    recordedDegenerate = true;
+                    result.Add(transform.Point(b));
+                    continue;
+                }
                 var center = (a + b) * .5 + new CadVector(-chord.Y, chord.X, 0) * ((1 - bulge * bulge) / (4 * bulge));
                 var radius = length * (1 + bulge * bulge) / (4 * Math.Abs(bulge));
                 var start = Math.Atan2(a.Y - center.Y, a.X - center.X);
@@ -380,7 +705,11 @@ internal sealed class CadEntityFlattener
     private List<CadVector> SplinePoints(Spline spline, CadTransform transform)
     {
         if (spline.ControlPoints.Count == 0 && spline.FitPoints.Count > 0)
-            spline = InterpolateFitSpline(spline, transform);
+        {
+            var interpolated = InterpolateFitSpline(spline, transform);
+            if (interpolated is null) return [];
+            spline = interpolated;
+        }
         if (spline.Knots.Count == 0 && spline.Degree >= 1 && spline.Degree <= 32 && spline.ControlPoints.Count > spline.Degree)
         {
             CheckControlCount(spline.ControlPoints.Count);
@@ -429,7 +758,7 @@ internal sealed class CadEntityFlattener
                 2 * a1 * w1 / (wmin * wmin) + 2 * a0 * w1 * w1 / (wmin * wmin * wmin);
             var required = Math.Ceiling((right - left) * Math.Sqrt(secondDerivativeBound / (8 * CurveTolerance)));
             if (!double.IsFinite(required) || required > options.Limits.MaxEntityVertices)
-                throw new CadImportException("SPLINE exceeds the adaptive flattened vertices resource limit.");
+                ThrowResourceLimit("SPLINE exceeds the adaptive flattened vertices resource limit.");
             var segments = Math.Max(1, (int)required);
             CheckPendingVertices(result.Count + segments + 1);
             for (var step = 0; step <= segments; step++)
@@ -457,20 +786,36 @@ internal sealed class CadEntityFlattener
                 result.Add(point);
             }
         }
-        if (result.Count < 2) throw new CadImportException("SPLINE produced no path.");
         return result;
     }
 
-    private Spline InterpolateFitSpline(Spline source, CadTransform transform)
+    private Spline? InterpolateFitSpline(Spline source, CadTransform transform)
     {
-        var count = source.FitPoints.Count;
-        if (count < 2) throw new CadImportException("SPLINE requires at least two distinct fit points.");
-        var points = source.FitPoints.Select(CadVector.From).ToArray();
-        ValidateBounds(points.Select(transform.Point));
+        var rawPoints = source.FitPoints.Select(CadVector.From).ToArray();
+        if (rawPoints.Length == 0) return null;
+        ValidateBounds(rawPoints.Select(transform.Point));
+
+        var deduped = new List<CadVector>(rawPoints.Length);
+        var collapsed = 0;
+        foreach (var p in rawPoints)
+        {
+            if (deduped.Count > 0 && (p - deduped[^1]).Length <= 1e-12)
+            {
+                collapsed++;
+                continue;
+            }
+            deduped.Add(p);
+        }
+        if (collapsed > 0) splineFitDeduplicatedCount += collapsed;
+
         if (source.IsClosed)
-            return InterpolateClosedFitSpline(source, points);
+            return InterpolateClosedFitSpline(source, deduped);
+
+        var count = deduped.Count;
+        if (count < 2) return null;
+        var points = deduped;
         if ((long)(count - 1) * 3 + 1 > options.Limits.MaxEntityVertices)
-            throw new CadImportException("Fit-point SPLINE exceeds the control vertex resource limit.");
+            ThrowResourceLimit("Fit-point SPLINE exceeds the control vertex resource limit.");
         var widths = new double[count - 1]; var total = 0.0;
         for (var i = 0; i < widths.Length; i++)
         {
@@ -532,17 +877,17 @@ internal sealed class CadEntityFlattener
         return result;
     }
 
-    private Spline InterpolateClosedFitSpline(Spline source, CadVector[] rawPoints)
+    private Spline? InterpolateClosedFitSpline(Spline source, List<CadVector> dedupedPoints)
     {
-        var n = rawPoints.Length;
-        if (n > 1 && (rawPoints[0] - rawPoints[^1]).Length <= 1e-12) n--;
-        if (n < 3) throw new CadImportException("Closed fit-point SPLINE requires at least three distinct fit points.");
+        var n = dedupedPoints.Count;
+        if (n > 1 && (dedupedPoints[0] - dedupedPoints[n - 1]).Length <= 1e-12) n--;
+        if (n < 3) return null;
         if ((long)n * 3 + 1 > options.Limits.MaxEntityVertices)
-            throw new CadImportException("Fit-point SPLINE exceeds the control vertex resource limit.");
+            ThrowResourceLimit("Fit-point SPLINE exceeds the control vertex resource limit.");
         var widths = new double[n]; var total = 0.0;
         for (var i = 0; i < n; i++)
         {
-            widths[i] = (rawPoints[(i + 1) % n] - rawPoints[i]).Length;
+            widths[i] = (dedupedPoints[(i + 1) % n] - dedupedPoints[i]).Length;
             if (!double.IsFinite(widths[i]) || widths[i] <= 1e-12)
                 throw new CadImportException("SPLINE has coincident or invalid consecutive fit points.");
             total += widths[i];
@@ -559,8 +904,8 @@ internal sealed class CadEntityFlattener
             lower[i] = widths[prev];
             diagonal[i] = 2 * (widths[prev] + widths[i]);
             upper[i] = widths[i];
-            rhs[i] = ((rawPoints[next] - rawPoints[i]) * (1 / widths[i]) -
-                (rawPoints[i] - rawPoints[prev]) * (1 / widths[prev])) * 6;
+            rhs[i] = ((dedupedPoints[next] - dedupedPoints[i]) * (1 / widths[i]) -
+                (dedupedPoints[i] - dedupedPoints[prev]) * (1 / widths[prev])) * 6;
         }
         var alpha = lower[0];
         var beta = upper[n - 1];
@@ -600,7 +945,7 @@ internal sealed class CadEntityFlattener
 
         var result = new Spline { Degree = 3, Flags = (source.Flags | SplineFlags.Closed) & ~SplineFlags.Rational };
         static XYZ ToXyz(CadVector p) => new(p.X, p.Y, p.Z);
-        result.ControlPoints.Add(ToXyz(rawPoints[0]));
+        result.ControlPoints.Add(ToXyz(dedupedPoints[0]));
         result.Knots.AddRange(new double[] { 0, 0, 0, 0 });
         var parameter = 0.0;
         for (var i = 0; i < n; i++)
@@ -608,12 +953,12 @@ internal sealed class CadEntityFlattener
             cancellationToken.ThrowIfCancellationRequested();
             var next = (i + 1) % n;
             var h = widths[i];
-            var chordDerivative = (rawPoints[next] - rawPoints[i]) * (1 / h);
+            var chordDerivative = (dedupedPoints[next] - dedupedPoints[i]) * (1 / h);
             var initialDerivative = chordDerivative - (second[i] * 2 + second[next]) * (h / 6);
             var finalDerivative = chordDerivative + (second[i] + second[next] * 2) * (h / 6);
-            result.ControlPoints.Add(ToXyz(rawPoints[i] + initialDerivative * (h / 3)));
-            result.ControlPoints.Add(ToXyz(rawPoints[next] - finalDerivative * (h / 3)));
-            result.ControlPoints.Add(ToXyz(rawPoints[next]));
+            result.ControlPoints.Add(ToXyz(dedupedPoints[i] + initialDerivative * (h / 3)));
+            result.ControlPoints.Add(ToXyz(dedupedPoints[next] - finalDerivative * (h / 3)));
+            result.ControlPoints.Add(ToXyz(dedupedPoints[next]));
             parameter += h;
             if (i < n - 1) result.Knots.AddRange(new[] { parameter, parameter, parameter });
         }

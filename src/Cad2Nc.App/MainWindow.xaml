@@ -1848,28 +1848,43 @@
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="5" />
                                                 <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <Border Background="{ThemeResource EfSignalBrush}" />
-                                            <TextBlock
-                                                x:Name="SimpleAlertText"
-                                                Grid.Column="1"
-                                                Padding="8,7"
-                                                FontFamily="{StaticResource EfFontUi}"
-                                                FontSize="11.5"
-                                                FontWeight="SemiBold"
-                                                Foreground="{ThemeResource EfInkBrush}"
-                                                VerticalAlignment="Center"
-                                                TextWrapping="Wrap" />
-                                            <Button
-                                                x:Name="SimpleAlertActionButton"
-                                                Grid.Column="2"
-                                                Margin="0,6,8,6"
-                                                Content="查看诊断"
-                                                Click="SimpleAlertAction_Click"
-                                                VerticalAlignment="Center"
-                                                Style="{StaticResource EfDiagnosticBadgeButtonStyle}"
-                                                AutomationProperties.AutomationId="SimpleAlertActionButton" />
+                                            <Border x:Name="SimpleAlertAccentBar" Background="{ThemeResource EfSignalBrush}" />
+                                            <StackPanel Grid.Column="1" Padding="10,8" Spacing="6">
+                                                <StackPanel Spacing="3">
+                                                    <TextBlock
+                                                        x:Name="SimpleAlertText"
+                                                        FontFamily="{StaticResource EfFontUi}"
+                                                        FontSize="11.5"
+                                                        FontWeight="SemiBold"
+                                                        Foreground="{ThemeResource EfInkBrush}"
+                                                        TextWrapping="Wrap" />
+                                                    <TextBlock
+                                                        x:Name="SimpleAlertRemedyText"
+                                                        Visibility="Collapsed"
+                                                        FontFamily="{StaticResource EfFontUi}"
+                                                        FontSize="11"
+                                                        Foreground="{ThemeResource EfInk2Brush}"
+                                                        TextWrapping="Wrap" />
+                                                </StackPanel>
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <Button
+                                                        x:Name="SimpleAlertActionButton"
+                                                        Content="查看详情"
+                                                        Click="SimpleAlertAction_Click"
+                                                        HorizontalAlignment="Left"
+                                                        Style="{StaticResource EfDiagnosticBadgeButtonStyle}"
+                                                        AutomationProperties.AutomationId="SimpleAlertActionButton" />
+                                                    <Button
+                                                        x:Name="SimpleAlertAdvancedButton"
+                                                        Content="切到高级模式处理"
+                                                        Click="SimpleAlertAdvanced_Click"
+                                                        Visibility="Collapsed"
+                                                        HorizontalAlignment="Left"
+                                                        Style="{StaticResource StatusBadgeButtonStyle}"
+                                                        AutomationProperties.AutomationId="SimpleAlertAdvancedButton" />
+                                                </StackPanel>
+                                            </StackPanel>
                                         </Grid>
                                     </Border>
                                 </StackPanel>

@@ -75,6 +75,15 @@ public sealed partial class MainWindow
         WorkbenchResultRoute.ProgramParameters when NcParametersTab.Visibility == Visibility.Visible => NcParametersTab,
         _ => SummaryTab
     };
+
+    private void OpenDiagnosticsReview()
+    {
+        _showResults = true;
+        SelectResultRoute(WorkbenchResultRoute.Diagnostics);
+        if (Root.ActualWidth < 900) _narrowPanel = "results";
+        ApplyView();
+        RefreshSimpleDock();
+    }
     private void CloseResults_Click(object sender, RoutedEventArgs e)
     {
         _showResults = false;
@@ -154,7 +163,7 @@ public sealed partial class MainWindow
         BatchBoardPanel.Visibility = _session.IsBatchMode ? Visibility.Visible : Visibility.Collapsed;
         BatchBoardList.ItemsSource = _session.BatchResult?.Programs;
         ClearBatchBoardButton.IsEnabled = _session.SelectedBatchProgram is not null;
-        RefreshGuide(); RefreshNcParameters(); RefreshConfigurationSummary(); RefreshSettings();
+        RefreshGuide(); RefreshNcParameters(); RefreshConfigurationSummary(); RefreshSettings(); RefreshSimpleDock();
     }
 
     private string ExportExplanation()
@@ -315,7 +324,7 @@ public sealed partial class MainWindow
                 SimpleContourList.Focus(FocusState.Programmatic);
                 return;
             }
-            if (field is "Profile" or "BoardThickness" or "CuttingDepth" or "LeaveSkin" or "Diameter")
+            if (IsSimpleCoreField(field))
             {
                 if (Root.ActualWidth < 900) _narrowPanel = "simple";
                 NavigateToPage(AppPage.Workbench);
@@ -324,11 +333,11 @@ public sealed partial class MainWindow
             }
             SetAdvancedMode(true, persist: true);
         }
-        var side = field == "Contours" ? "left" : "right";
+        var side = field is "Contours" or "CutSide" ? "left" : "right";
         _inspectionPanelOverride = side;
         _narrowPanel = side;
         NavigateToPage(AppPage.Workbench);
-        if (field == "Contours") { ContourList.Focus(FocusState.Programmatic); return; }
+        if (field is "Contours" or "CutSide") { ContourList.Focus(FocusState.Programmatic); return; }
         FocusParameter(field);
     }
 

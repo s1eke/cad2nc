@@ -74,7 +74,7 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         Func<string, CancellationToken, Task<NcDocument>>? ncReader = null,
         Func<string, ConversionConfig, NcPlaybackProgram>? generatedParser = null)
     {
-        Store = store ?? new(); this.importer = importer ?? new CadImporter();
+        Store = store ?? new(); this.importer = importer ?? new CadImporter(ImportOptions.Interactive());
         this.planner = planner ?? ((request, token) => Task.Run(() => ToolpathPlanner.Generate(request, token), token));
         this.ncReader = ncReader ?? NcDocumentReader.ReadAsync;
         this.generatedParser = generatedParser ?? NcPlaybackParser.ParseGenerated;

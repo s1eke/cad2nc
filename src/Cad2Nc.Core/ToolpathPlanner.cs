@@ -120,24 +120,28 @@ public static class ToolpathPlanner
                     source.Inside ? config.Machining.EdgeAllowance : -config.Machining.EdgeAllowance));
                 if (finished.Count != 1 || finished[0].NumInteriorRings != 0)
                 {
-                    failures.Add(Failure("plan.finished_profile", $"{source.Id} 的成品边在 {config.Machining.EdgeAllowance:g} mm 留量下坍塌、分裂或封闭凹槽", "EdgeAllowance", source.Id));
+                    failures.Add(Failure("plan.finished_profile", $"{source.Id} 的成品边在 {config.Machining.EdgeAllowance:g} mm 留量下坍塌、分裂或封闭凹槽", "EdgeAllowance",
+                        "请切换到高级模式减小单边留量（或设为 0 mm），或检查该轮廓的窄小尺寸。", source.Id));
                     continue;
                 }
                 var centre = Polygons(Offset(finished[0], source.Inside ? -config.Tool.Radius : config.Tool.Radius));
                 if (centre.Count != 1 || centre[0].NumInteriorRings != 0)
                 {
-                    failures.Add(Failure("plan.tool_fit", $"{source.Id} 的刀心路线在直径 {config.Tool.Diameter:g} mm 刀具下坍塌、分裂或封闭凹槽", "Diameter", source.Id));
+                    failures.Add(Failure("plan.tool_fit", $"{source.Id} 的刀心路线在直径 {config.Tool.Diameter:g} mm 刀具下坍塌、分裂或封闭凹槽", "Diameter",
+                        "请减小刀具直径（如改用更小直径铣刀）或检查该轮廓的窄槽尺寸。", source.Id));
                     continue;
                 }
                 if (LosesNarrowFeature(finished[0], centre[0], config.Tool.Radius, source.Inside))
                 {
-                    failures.Add(Failure("plan.tool_fit", $"{source.Id} 存在直径 {config.Tool.Diameter:g} mm 刀具无法进入的窄小特征", "Diameter", source.Id));
+                    failures.Add(Failure("plan.tool_fit", $"{source.Id} 存在直径 {config.Tool.Diameter:g} mm 刀具无法进入的窄小特征", "Diameter",
+                        "请减小刀具直径（如改用更小直径铣刀）或检查该轮廓的窄槽尺寸。", source.Id));
                     continue;
                 }
                 var ring = CleanMicroSegments(DirectedRing(centre[0], config.Machining.CutDirection == CutDirection.Counterclockwise));
                 if (ring.Length < 4)
                 {
-                    failures.Add(Failure("plan.tool_fit", $"{source.Id} 生成了退化刀路", "Diameter", source.Id));
+                    failures.Add(Failure("plan.tool_fit", $"{source.Id} 生成了退化刀路", "Diameter",
+                        "请减小刀具直径（如改用更小直径铣刀）或检查该轮廓的窄槽尺寸。", source.Id));
                     continue;
                 }
                 profiles.Add(new(source, finished[0]));
@@ -185,14 +189,16 @@ public static class ToolpathPlanner
             var contour = document.Contours.FirstOrDefault(c => c.Id == workpiece.SheetContourId);
             if (contour is not null && IsSheetRectangle(contour)) return contour;
             throw new ToolpathGenerationException("指定母板不存在或不是轴向矩形，请重新指定母板或手动原点。",
-                [Failure("plan.sheet_origin", "指定母板不存在或不是轴向矩形", "SheetContourId")]);
+                [Failure("plan.sheet_origin", "指定母板不存在或不是轴向矩形", "SheetContourId",
+                    "请切换到高级模式指定母板轮廓，或将原点模式改为“刀路左下角 / 手动原点”。")]);
         }
         var candidates = FindSheetCandidates(document);
         if (candidates.Count == 1) return candidates[0];
         throw new ToolpathGenerationException(candidates.Count == 0
             ? "未找到明确的轴向矩形母板，请指定母板或手动原点。"
             : "存在多个母板候选，请指定母板或手动原点。",
-            [Failure("plan.sheet_origin", "请指定唯一母板或手动原点", "SheetContourId")]);
+            [Failure("plan.sheet_origin", "请指定唯一母板或手动原点", "SheetContourId",
+                "请切换到高级模式指定母板轮廓，或将原点模式改为“刀路左下角 / 手动原点”。")]);
     }
 
     /// <summary>Returns a stable CAD-space origin, or null for the legacy route minimum.</summary>
@@ -207,7 +213,8 @@ public static class ToolpathPlanner
         if (request.Config.OriginMode == OriginMode.Manual && request.Workpiece?.ManualOrigin is { } point &&
             double.IsFinite(point.X) && double.IsFinite(point.Y)) return point;
         throw new ToolpathGenerationException("请填写有效的 CAD 手动原点 X/Y。",
-            [Failure("plan.manual_origin", "请填写有限的手动原点坐标", "ManualOrigin")]);
+            [Failure("plan.manual_origin", "请填写有限的手动原点坐标", "ManualOrigin",
+                "请切换到高级模式填写有效的手动原点 X/Y 坐标，或将原点模式改为“刀路左下角 / 母板左下角”。")]);
     }
 
     public static bool IsSheetRectangle(Contour contour)
@@ -217,7 +224,9 @@ public static class ToolpathPlanner
         if (polygon.NumInteriorRings != 0 || bounds.Width <= 0 || bounds.Height <= 0) return false;
         // Every edge must lie on an envelope side, rather than merely being orthogonal:
         // an almost-rectangular notched polygon is not a trustworthy stock reference.
-        const double tolerance = 1e-8;
+        // 1e-4 mm (0.1 micron) tolerates large-coordinate floating-point noise while
+        // still strictly rejecting real notches and non-rectangular boundaries.
+        const double tolerance = 1e-4;
         bool On(double coordinate, double boundary) => Math.Abs(coordinate - boundary) <= tolerance;
         return contour.Points.Zip(contour.Points.Skip(1), (a, b) =>
             On(a.X, bounds.MinX) && On(b.X, bounds.MinX) ||
@@ -254,7 +263,8 @@ public static class ToolpathPlanner
             cancellationToken.ThrowIfCancellationRequested();
             var container = ClosestContainer(sourceTree, profile.Source);
             if (container is not null && !container.Inside && selectedIds.Contains(container.Id) && !container.OuterCandidate)
-                failures.Add(Failure("plan.outside_clearance", $"{profile.Source.Id} 嵌套在非母板外轮廓 {container.Id} 中；如果它是孔，请设为内侧加工", "CutSide", profile.Source.Id, container.Id));
+                failures.Add(Failure("plan.outside_clearance", $"{profile.Source.Id} 嵌套在非母板外轮廓 {container.Id} 中；如果它是孔，请设为内侧加工", "CutSide",
+                    "请切换到高级模式将内部轮廓设为“内侧加工”，或取消勾选外层母板轮廓。", profile.Source.Id, container.Id));
         }
         var tree = new STRtree<int>();
         for (var i = 0; i < outside.Length; i++) tree.Insert(outside[i].Geometry.EnvelopeInternal, i);
@@ -269,7 +279,8 @@ public static class ToolpathPlanner
                 var second = outside[otherIndex];
                 var clearance = first.Geometry.Boundary.Distance(second.Geometry.Boundary);
                 if (clearance + tolerance < diameter)
-                    failures.Add(Failure("plan.outside_clearance", $"{first.Source.Id}/{second.Source.Id} 的成品边间隙仅 {clearance:F3} mm", "Diameter", first.Source.Id, second.Source.Id));
+                    failures.Add(Failure("plan.outside_clearance", $"{first.Source.Id}/{second.Source.Id} 的成品边间隙仅 {clearance:F3} mm", "Diameter",
+                        "请减小刀具直径，或增大相邻零件之间的排料间距。", first.Source.Id, second.Source.Id));
             }
         }
         if (inside.Length != 0)
@@ -287,7 +298,8 @@ public static class ToolpathPlanner
                     if (profile.Source.Geometry.Covers(hole.Source.Geometry)) continue;
                     var clearance = profile.Geometry.Boundary.Distance(hole.Geometry.Boundary);
                     if (clearance + tolerance < diameter)
-                        failures.Add(Failure("plan.outside_clearance", $"{profile.Source.Id}/{hole.Source.Id} 的成品边间隙仅 {clearance:F3} mm", "Diameter", profile.Source.Id, hole.Source.Id));
+                        failures.Add(Failure("plan.outside_clearance", $"{profile.Source.Id}/{hole.Source.Id} 的成品边间隙仅 {clearance:F3} mm", "Diameter",
+                            "请减小刀具直径，或增大相邻零件之间的排料间距。", profile.Source.Id, hole.Source.Id));
                 }
             }
         }
@@ -304,7 +316,8 @@ public static class ToolpathPlanner
                 if (other.Geometry.Covers(profile.Source.Geometry) || profile.Source.Geometry.Covers(other.Geometry)) continue;
                 var clearance = profile.Geometry.Boundary.Distance(other.Geometry);
                 if (clearance + tolerance < diameter)
-                    failures.Add(Failure("plan.outside_clearance", $"{profile.Source.Id}/未选轮廓 {other.Id} 的间隙仅 {clearance:F3} mm", "Diameter", profile.Source.Id, other.Id));
+                    failures.Add(Failure("plan.outside_clearance", $"{profile.Source.Id}/未选轮廓 {other.Id} 的间隙仅 {clearance:F3} mm", "Diameter",
+                        "请减小刀具直径，或增大相邻零件之间的排料间距。", profile.Source.Id, other.Id));
             }
         }
         return failures;
@@ -330,12 +343,14 @@ public static class ToolpathPlanner
                 if (otherIndex <= i) continue;
                 var second = inside[otherIndex];
                 if (first.Geometry.Intersects(second.Geometry) || first.Geometry.Distance(second.Geometry) <= tolerance)
-                    failures.Add(Failure("plan.inside_relationship", $"孔 {first.Source.Id}/{second.Source.Id} 的成品边相接或重叠", "CutSide", first.Source.Id, second.Source.Id));
+                    failures.Add(Failure("plan.inside_relationship", $"孔 {first.Source.Id}/{second.Source.Id} 的成品边相接或重叠", "CutSide",
+                        "请切换到高级模式检查内孔加工侧设置或减小单边留量，确保相邻内孔不重叠。", first.Source.Id, second.Source.Id));
             }
             var host = ClosestHost(sourceTree, first.Source, covers: true);
             if (host is null)
             {
-                failures.Add(Failure("plan.inside_relationship", $"孔 {first.Source.Id} 没有包含它的外轮廓", "CutSide", first.Source.Id));
+                failures.Add(Failure("plan.inside_relationship", $"孔 {first.Source.Id} 没有包含它的外轮廓", "CutSide",
+                    "请切换到高级模式将该轮廓的加工侧改为“外侧加工”，或确认图纸包含其外框轮廓。", first.Source.Id));
                 continue;
             }
             Polygon? hostBoundary;
@@ -354,7 +369,8 @@ public static class ToolpathPlanner
                 hostBoundary = hostFinished.Count == 1 ? hostFinished[0] : null;
             }
             if (hostBoundary is null || !hostBoundary.Contains(first.Geometry))
-                failures.Add(Failure("plan.inside_relationship", $"孔 {first.Source.Id} 穿透了外轮廓 {host.Id} 的成品边", "EdgeAllowance", first.Source.Id, host.Id));
+                failures.Add(Failure("plan.inside_relationship", $"孔 {first.Source.Id} 穿透了外轮廓 {host.Id} 的成品边", "EdgeAllowance",
+                    "请切换到高级模式减小单边留量，或检查内孔与外轮廓的边距。", first.Source.Id, host.Id));
         }
         return failures;
     }
@@ -719,9 +735,9 @@ public static class ToolpathPlanner
         return new(request, paths, finished, origin, diagnostics, stats.ToImmutableDictionary());
     }
 
-    private static Diagnostic Failure(string code, string message, string field, params string[] contourIds)
+    private static Diagnostic Failure(string code, string message, string field, string? remedy, params string[] contourIds)
         => new(code, message, DiagnosticSeverity.Error, contourIds.FirstOrDefault(), RelatedField: field,
-            RelatedContourIds: contourIds.ToImmutableArray());
+            RelatedContourIds: contourIds.ToImmutableArray(), Remedy: remedy);
 
     /// <summary>The physical finished edge, before applying the cutter radius.</summary>
     public static Geometry FinishedEdge(Polygon source, double allowance, bool inside) =>

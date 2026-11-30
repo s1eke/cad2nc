@@ -15,6 +15,16 @@ public sealed partial class MainWindow
     private static readonly SolidColorBrush SimplePillBorderBrush = new(ColorHelper.FromArgb(255, 0x3A, 0x3A, 0x3A));
     private static readonly SolidColorBrush SimplePillFgBrush = new(ColorHelper.FromArgb(255, 0xC8, 0xC8, 0xC8));
     private static readonly SolidColorBrush AdvancedPillAccentBrush = new(ColorHelper.FromArgb(255, 0xFF, 0xFA, 0x00));
+    private static readonly SolidColorBrush AlertDangerLightBrush = new(ColorHelper.FromArgb(255, 0xB3, 0x26, 0x1E));
+    private static readonly SolidColorBrush AlertDangerDarkBrush = new(ColorHelper.FromArgb(255, 0xFF, 0x8A, 0x7A));
+
+    private sealed record SimpleAlertRecoveryTarget(string? Field, bool OpenContoursPanel, string[] ContourIds);
+
+    private static bool IsSimpleCoreField(string? field) =>
+        field is "Profile" or "BoardThickness" or "CuttingDepth" or "LeaveSkin" or "Diameter";
+
+    private static bool RequiresAdvancedRecoveryField(string? field) =>
+        !string.IsNullOrWhiteSpace(field) && !IsSimpleCoreField(field) && field != "PrioritizePartStability";
 
     private bool _resultsExpanded, _showToolpathOrder, _refiltering, _simpleContoursExpanded, _simplePlaybackOpen;
     private double _ncWidthBeforeDrag;
@@ -147,20 +157,181 @@ public sealed partial class MainWindow
         if (errors.Count > 0)
         {
             var firstField = errors.Keys.First();
-            if (firstField is "Profile" or "BoardThickness" or "CuttingDepth" or "LeaveSkin" or "Diameter")
+            if (IsSimpleCoreField(firstField))
             {
                 FocusParameter(firstField);
                 return;
             }
-            SetAdvancedMode(true);
-            FocusParameter(firstField);
+            if (_diagnosticGroups.Count > 0)
+            {
+                OpenDiagnosticsReview();
+                return;
+            }
+            SimpleAlertAdvanced_Click(sender, e);
             return;
         }
-        _showResults = true;
-        SelectResultRoute(WorkbenchResultRoute.Diagnostics);
-        if (Root.ActualWidth < 900) _narrowPanel = "results";
+        OpenDiagnosticsReview();
+    }
+
+    private void SimpleAlertAdvanced_Click(object sender, RoutedEventArgs e)
+    {
+        if (ConfigurationActionBlocked) return;
+        var multiBoard = _session.Document is { } doc && ToolpathPlanner.FindSheetCandidates(doc).Count > 1;
+        var target = ResolveSimpleAlertAdvancedTarget(multiBoard);
+        SetAdvancedMode(true);
+        if (target is null) return;
+        if (target.OpenContoursPanel)
+        {
+            _inspectionPanelOverride = "left";
+            if (Root.ActualWidth < 900) _narrowPanel = "left";
+            else _session.CurrentView = _session.CurrentView with
+            {
+                ActiveInspector = "Contours",
+                LeftPanelOpen = true
+            };
+            ApplyView();
+            if (target.ContourIds.Length > 0)
+            {
+                ContourSearch.Text = "";
+                LayerFilter.SelectedIndex = 0;
+                Refilter();
+                ContourList.SelectedItems.Clear();
+                ContourRow? firstRow = null;
+                foreach (var row in _filteredContours.Where(c => target.ContourIds.Contains(c.Id)))
+                {
+                    firstRow ??= row;
+                    ContourList.SelectedItems.Add(row);
+                }
+                if (firstRow is not null) ContourList.ScrollIntoView(firstRow);
+                SetPreviewFocus();
+                RefreshContourSelection();
+                if (target.Field == "CutSide" && ContourSelectionDetails.Visibility == Visibility.Visible)
+                {
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        SelectedOutsideButton.StartBringIntoView();
+                        SelectedOutsideButton.Focus(FocusState.Programmatic);
+                    });
+                    return;
+                }
+            }
+            DispatcherQueue.TryEnqueue(() => ContourList.Focus(FocusState.Programmatic));
+            return;
+        }
+
+        _inspectionPanelOverride = "right";
+        if (Root.ActualWidth < 900) _narrowPanel = "right";
+        else _session.CurrentView = _session.CurrentView with
+        {
+            ActiveInspector = "Parameters",
+            RightPanelOpen = true
+        };
         ApplyView();
-        RefreshSimpleDock();
+        if (target.Field is { } field)
+            FocusParameter(field);
+    }
+
+    private Diagnostic? SelectPrimarySimpleDiagnostic()
+    {
+        if (_session.Diagnostics.Count == 0) return null;
+        return _session.Diagnostics
+            .OrderByDescending(d => d.Severity == DiagnosticSeverity.Error ? 3
+                : d.Severity == DiagnosticSeverity.Warning && d.RequiresConfirmation ? 2
+                : d.Severity == DiagnosticSeverity.Warning ? 1
+                : 0)
+            .FirstOrDefault();
+    }
+
+    private SimpleAlertRecoveryTarget? ResolveSimpleAlertAdvancedTarget(bool multiBoard)
+    {
+        foreach (var field in _session.ValidationErrors.Keys)
+        {
+            if (RequiresAdvancedRecoveryField(field))
+                return new(field, field is "Contours" or "CutSide", []);
+        }
+
+        foreach (var diagnostic in _session.Diagnostics
+            .Where(d => d.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning)
+            .OrderByDescending(d => d.Severity == DiagnosticSeverity.Error ? 2 : d.RequiresConfirmation ? 1 : 0))
+        {
+            var isBatchIssue = diagnostic.Code.StartsWith("batch.", StringComparison.Ordinal);
+            if (isBatchIssue || (multiBoard && diagnostic.RelatedField == "SheetContourId"))
+            {
+                var ids = diagnostic.ContourIds.ToArray();
+                var openContours = ids.Length > 0 || diagnostic.RelatedField == "Contours";
+                return new(diagnostic.RelatedField ?? "SheetContourId", openContours, ids);
+            }
+            if (RequiresAdvancedRecoveryField(diagnostic.RelatedField))
+            {
+                var ids = diagnostic.ContourIds.ToArray();
+                var openContours = diagnostic.RelatedField is "CutSide" or "Contours";
+                return new(diagnostic.RelatedField, openContours, ids);
+            }
+        }
+
+        if (multiBoard && _session.GenerationOutcome == GenerationOutcome.Failed)
+            return new("SheetContourId", false, []);
+
+        return null;
+    }
+
+    private static string FormatSimpleAlertHeadline(Diagnostic diagnostic)
+    {
+        var raw = diagnostic.Code switch
+        {
+            "reader.unsupported" => "CAD 兼容性提示：部分实体未完全识别，请对照原图核对",
+            "reader.reference" => "CAD 非图形对象与引用提示",
+            _ => diagnostic.Message.Replace("open or invalid linework", "未闭合或无效边线", StringComparison.Ordinal)
+        };
+        var lines = raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var first = lines.Length > 0 ? lines[0] : raw.Trim();
+        if (first.Length > 120) return first[..119].TrimEnd() + "…";
+        return lines.Length > 1 ? first + "…" : first;
+    }
+
+    private static string? ResolveSimpleAlertRemedy(Diagnostic diagnostic)
+    {
+        if (!string.IsNullOrWhiteSpace(diagnostic.Remedy))
+            return diagnostic.Remedy.Trim();
+        return diagnostic.Code switch
+        {
+            "geometry.isolated_conflict" => "已自动隔离冲突区域并提取其余轮廓；点击「查看详情」核对坐标与隔离内容。",
+            "geometry.multi_z_projected" => "不同标高的图形已投影到 XY 平面；请点击「查看详情」确认轮廓位置无误。",
+            "geometry.proxy_skipped" => "已跳过图纸中的自定义代理对象；请点击「查看详情」对照原图确认无遗漏零件。",
+            "geometry.unresolved_xref" => "已跳过未解析的外部参照 (XREF)；请点击「查看详情」确认是否需要补全图纸。",
+            "geometry.cross_layer_duplicate" => "已自动合并跨图层重复轮廓；请点击「查看详情」核对保留图层。",
+            "geometry.open_linework" => "未闭合边线未生成轮廓；点击「查看详情」查看涉及图层与数量。",
+            "geometry.ignored" => "非加工实体已忽略；点击「查看详情」确认没有遗漏需要切割的图形。",
+            "geometry.no_contours" => "未识别到闭合加工轮廓；点击「查看详情」排查未闭合边线或冲突区域。",
+            "plan.stable_sheet_unknown" => "未能唯一识别母板边界，可切到高级模式手动指定母板。",
+            "batch.no_programs" => "请检查各母板内的轮廓勾选状态，或切到高级模式排查母板设置。",
+            "nested_outside" => "请确认嵌套轮廓是独立零件还是内孔；可切到高级模式调整加工侧。",
+            _ => null
+        };
+    }
+
+    private static string? ResolveValidationRemedy(string field, bool hasConfirmationWarnings)
+    {
+        var baseRemedy = field switch
+        {
+            "SheetContourId" => "可在高级模式中指定母板轮廓，或改用「手动原点」/「刀路包围框」原点。",
+            "ManualOrigin" or "ManualOriginX" or "ManualOriginY" => "可在高级模式中填写 CAD 手动原点坐标，或切换 XY 原点方式。",
+            _ when !IsSimpleCoreField(field) => "该参数属于高级参数，可切换到高级模式直接定位修正。",
+            _ => null
+        };
+        if (!hasConfirmationWarnings) return baseRemedy;
+        return baseRemedy is null
+            ? "另有导入核对提示，可点击「查看详情」。"
+            : baseRemedy + " 另有导入核对提示，可点击「查看详情」。";
+    }
+
+    private void ApplySimpleAlertAccent(bool isError)
+    {
+        if (SimpleAlertAccentBar is null) return;
+        if (isError)
+            SimpleAlertAccentBar.Background = Root.ActualTheme == ElementTheme.Dark ? AlertDangerDarkBrush : AlertDangerLightBrush;
+        else
+            SimpleAlertAccentBar.ClearValue(Border.BackgroundProperty);
     }
 
     private async void SimpleHeroAction_Click(object sender, RoutedEventArgs e)
@@ -401,31 +572,85 @@ public sealed partial class MainWindow
         var skinPart = c.Machining.LeaveSkin > 0 ? $" │ 留皮 {c.Machining.LeaveSkin:0.###}mm" : "";
         SimpleParamDigest.Text = $"{profileShort} │ 板厚 {c.Machining.BoardThickness:0.###}mm │ 目标 Z{c.Machining.CuttingDepth:0.###}mm │ Ø{c.Tool.Diameter:0.###}mm{skinPart}";
 
+        var multiBoard = doc is not null && ToolpathPlanner.FindSheetCandidates(doc).Count > 1;
         var errors = _session.ValidationErrors;
+        var advancedTarget = ResolveSimpleAlertAdvancedTarget(multiBoard);
         if (errors.Count > 0)
         {
             var first = errors.First();
             var label = FieldNames.GetValueOrDefault(first.Key, first.Key);
-            SimpleAlertText.Text = errors.Count == 1
+            var message = errors.Count == 1
                 ? $"{label}：{first.Value}"
                 : $"{errors.Count} 项参数待修正 │ {label}：{first.Value}";
-            var isHiddenField = first.Key is not ("Profile" or "BoardThickness" or "CuttingDepth" or "LeaveSkin" or "Diameter");
-            SimpleAlertActionButton.Content = isHiddenField ? "高级参数" : "修正";
+            SimpleAlertText.Text = message;
+            ToolTipService.SetToolTip(SimpleAlertText, message);
+            var hasConfirmWarnings = _session.Diagnostics.Any(d => d.RequiresConfirmation);
+            var remedy = ResolveValidationRemedy(first.Key, hasConfirmWarnings);
+            SimpleAlertRemedyText.Text = remedy ?? "";
+            SimpleAlertRemedyText.Visibility = string.IsNullOrWhiteSpace(remedy) ? Visibility.Collapsed : Visibility.Visible;
+            var isCoreField = IsSimpleCoreField(first.Key);
+            if (isCoreField)
+            {
+                SimpleAlertActionButton.Content = "修正";
+                SimpleAlertActionButton.Visibility = Visibility.Visible;
+            }
+            else if (_diagnosticGroups.Count > 0)
+            {
+                SimpleAlertActionButton.Content = "查看详情";
+                SimpleAlertActionButton.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                SimpleAlertActionButton.Visibility = Visibility.Collapsed;
+            }
+            SimpleAlertAdvancedButton.Visibility = advancedTarget is not null ? Visibility.Visible : Visibility.Collapsed;
+            SimpleAlertAdvancedButton.IsEnabled = !ConfigurationActionBlocked;
+            ApplySimpleAlertAccent(isError: true);
             SimpleAlertBanner.Visibility = Visibility.Visible;
         }
-        else if (_diagnosticGroups.Count > 0)
+        else if (_diagnosticGroups.Count > 0 || _session.Diagnostics.Count > 0)
         {
             var ui = BuildWorkbenchUiState();
-            SimpleAlertText.Text = $"{ui.DiagnosticBadgeText} │ {_diagnosticGroups[0].Summary}";
-            SimpleAlertActionButton.Content = "查看诊断";
+            var primary = SelectPrimarySimpleDiagnostic();
+            if (primary is not null)
+            {
+                var headline = FormatSimpleAlertHeadline(primary);
+                var badge = string.IsNullOrWhiteSpace(ui.DiagnosticBadgeText) ? "诊断提示" : ui.DiagnosticBadgeText;
+                var prefix = primary.Severity == DiagnosticSeverity.Error
+                    ? badge
+                    : primary.RequiresConfirmation ? $"{badge}（需核对）" : badge;
+                SimpleAlertText.Text = $"{prefix} │ {headline}";
+                ToolTipService.SetToolTip(SimpleAlertText, primary.Message);
+                var remedy = ResolveSimpleAlertRemedy(primary)
+                    ?? _session.Diagnostics
+                        .Where(d => d.Severity == primary.Severity && !string.IsNullOrWhiteSpace(d.Remedy))
+                        .Select(d => d.Remedy!.Trim())
+                        .FirstOrDefault();
+                SimpleAlertRemedyText.Text = remedy ?? "";
+                SimpleAlertRemedyText.Visibility = string.IsNullOrWhiteSpace(remedy) ? Visibility.Collapsed : Visibility.Visible;
+                ApplySimpleAlertAccent(isError: primary.Severity == DiagnosticSeverity.Error || _session.GenerationOutcome == GenerationOutcome.Failed);
+            }
+            else
+            {
+                SimpleAlertText.Text = $"{ui.DiagnosticBadgeText} │ {_diagnosticGroups[0].Summary}";
+                ToolTipService.SetToolTip(SimpleAlertText, _diagnosticGroups[0].Details);
+                SimpleAlertRemedyText.Text = "";
+                SimpleAlertRemedyText.Visibility = Visibility.Collapsed;
+                ApplySimpleAlertAccent(isError: _session.GenerationOutcome == GenerationOutcome.Failed || ui.HighestDiagnosticSeverity == DiagnosticSeverity.Error);
+            }
+            SimpleAlertActionButton.Content = "查看详情";
+            SimpleAlertActionButton.Visibility = Visibility.Visible;
+            SimpleAlertAdvancedButton.Visibility = advancedTarget is not null ? Visibility.Visible : Visibility.Collapsed;
+            SimpleAlertAdvancedButton.IsEnabled = !ConfigurationActionBlocked;
             SimpleAlertBanner.Visibility = Visibility.Visible;
         }
         else
         {
+            SimpleAlertRemedyText.Text = "";
+            SimpleAlertRemedyText.Visibility = Visibility.Collapsed;
+            SimpleAlertAdvancedButton.Visibility = Visibility.Collapsed;
             SimpleAlertBanner.Visibility = Visibility.Collapsed;
         }
-
-        var multiBoard = doc is not null && ToolpathPlanner.FindSheetCandidates(doc).Count > 1;
         SimpleResultStatusText.Text = _session.IsBusy
             ? "正在处理中，请稍候…"
             : doc is null ? "打开图纸后一键生成刀路"
@@ -679,7 +904,10 @@ public sealed partial class MainWindow
         if (field is "RampLength" or "RampFeed") RampParametersPanel.Visibility = Visibility.Visible;
         if (field is "ParkX" or "ParkY" or "ParkZ") ParkingParametersPanel.Visibility = Visibility.Visible;
         if (field is "ManualOrigin" or "ManualOriginX" or "ManualOriginY") ManualOriginPanel.Visibility = Visibility.Visible;
-        DispatcherQueue.TryEnqueue(() => { target.Control.StartBringIntoView(); target.Control.Focus(FocusState.Programmatic); });
+        var focusControl = field == "SheetContourId" && SheetContourBox.Visibility != Visibility.Visible
+            ? (OriginModeBox.IsEnabled ? (FrameworkElement)OriginModeBox : MachineParametersExpander)
+            : target.Control;
+        DispatcherQueue.TryEnqueue(() => { focusControl.StartBringIntoView(); focusControl.Focus(FocusState.Programmatic); });
     }
 
     private void PresentFirstValidationError(IReadOnlyDictionary<string, string> errors)

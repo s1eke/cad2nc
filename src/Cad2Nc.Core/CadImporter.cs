@@ -38,17 +38,15 @@ public sealed class CadImporter : ICadImporter
             void OnNotification(object? sender, NotificationEventArgs e)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (e.NotificationType == NotificationType.Error)
+                var isError = e.NotificationType == NotificationType.Error;
+                if (isError && !options.TolerantRecovery)
                     throw new CadImportException("CAD reader reported an error; partial geometry is not accepted: " + e.Message, e.Exception);
-                var message = e.Message ?? "Unspecified CAD reader notification.";
+                var message = !string.IsNullOrWhiteSpace(e.Message)
+                    ? e.Message
+                    : !string.IsNullOrWhiteSpace(e.Exception?.Message)
+                        ? e.Exception!.Message
+                        : isError ? "Unspecified CAD reader error." : "Unspecified CAD reader notification.";
                 if (message.Length > options.Limits.MaxDiagnosticBytes) { truncated++; return; }
-                // These messages describe ordering tables and retained non-graphical objects,
-                // not missing model-space entities. All other reader omissions stay reviewable.
-                var referenceOnly = message.Contains("in SortEntitiesTable", StringComparison.OrdinalIgnoreCase) ||
-                    message.Contains("Unknown non-graphical", StringComparison.OrdinalIgnoreCase) ||
-                    message.Contains("Unknown non graphical", StringComparison.OrdinalIgnoreCase);
-                var code = referenceOnly ? "reader.reference" : "reader.unsupported";
-                var severity = referenceOnly ? DiagnosticSeverity.Information : DiagnosticSeverity.Warning;
                 string text;
                 try
                 {
@@ -58,7 +56,28 @@ public sealed class CadImporter : ICadImporter
                 {
                     text = message;
                 }
-                var key = (code, text, severity, !referenceOnly);
+                string code;
+                DiagnosticSeverity severity;
+                bool confirm;
+                if (isError)
+                {
+                    code = "reader.error_recovered";
+                    severity = DiagnosticSeverity.Warning;
+                    confirm = true;
+                    text = "CAD 读取器容错跳过错误：" + text;
+                }
+                else
+                {
+                    // These messages describe ordering tables and retained non-graphical objects,
+                    // not missing model-space entities. All other reader omissions stay reviewable.
+                    var referenceOnly = message.Contains("in SortEntitiesTable", StringComparison.OrdinalIgnoreCase) ||
+                        message.Contains("Unknown non-graphical", StringComparison.OrdinalIgnoreCase) ||
+                        message.Contains("Unknown non graphical", StringComparison.OrdinalIgnoreCase);
+                    code = referenceOnly ? "reader.reference" : "reader.unsupported";
+                    severity = referenceOnly ? DiagnosticSeverity.Information : DiagnosticSeverity.Warning;
+                    confirm = !referenceOnly;
+                }
+                var key = (code, text, severity, confirm);
                 if (messages.TryGetValue(key, out var existing))
                 {
                     messages[key] = existing + 1;
@@ -73,7 +92,7 @@ public sealed class CadImporter : ICadImporter
             if (extension == ".dwg")
             {
                 using var reader = new DwgReader(stream, OnNotification);
-                reader.Configuration.Failsafe = false;
+                reader.Configuration.Failsafe = options.TolerantRecovery;
                 reader.Configuration.KeepUnknownEntities = true;
                 reader.Configuration.KeepUnknownNonGraphicalObjects = true;
                 drawing = reader.Read();
@@ -81,11 +100,13 @@ public sealed class CadImporter : ICadImporter
             else
             {
                 using var reader = new DxfReader(stream, OnNotification);
-                reader.Configuration.Failsafe = false;
+                reader.Configuration.Failsafe = options.TolerantRecovery;
                 reader.Configuration.KeepUnknownEntities = true;
                 reader.Configuration.KeepUnknownNonGraphicalObjects = true;
                 drawing = reader.Read();
             }
+            if (drawing is null)
+                throw new CadImportException($"Could not read CAD file '{Path.GetFileName(fullPath)}': document is empty.");
             cancellationToken.ThrowIfCancellationRequested();
             var diagnostics = messages.Select(p => new Diagnostic(p.Key.Code, p.Key.Text, p.Key.Severity, RequiresConfirmation: p.Key.Confirm, Count: p.Value)).ToList();
             if (truncated > 0) diagnostics.Add(new("reader.truncated", "CAD 读取诊断超过安全长度，部分记录已省略，请对照原图确认。", RequiresConfirmation: true, Count: truncated));

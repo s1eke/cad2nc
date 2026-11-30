@@ -60,7 +60,8 @@ public static class BatchNcGenerator
         if (sheets.Count == 0)
         {
             AddUniqueDiagnostic(new("batch.no_sheets", "未找到可用于分板的轴向矩形母板。", DiagnosticSeverity.Error,
-                RelatedField: "SheetContourId"));
+                RelatedField: "SheetContourId",
+                Remedy: "请确认图纸包含轴向矩形母板轮廓，或切换到高级模式手动指定母板或单板原点。"));
             return new([], diagnostics.ToImmutable());
         }
 
@@ -92,13 +93,15 @@ public static class BatchNcGenerator
                 var requested = selection?.GetValueOrDefault(contour.Id) ?? defaultSelection[contour.Id];
                 if (requested.Included)
                     AddUniqueDiagnostic(new("batch.unassigned_contour", $"轮廓 {contour.Id} 不在任何母板内，无法确定输出文件。",
-                        DiagnosticSeverity.Error, contour.Id, RelatedField: "SheetContourId"));
+                        DiagnosticSeverity.Error, contour.Id, RelatedField: "SheetContourId",
+                        Remedy: "请切换到高级模式取消勾选母板外的轮廓，或检查母板边界是否完整覆盖所有零件。"));
             }
             else
             {
                 AddUniqueDiagnostic(new("batch.ambiguous_contour", $"轮廓 {contour.Id} 同时位于多个母板内，无法自动分组。",
                     DiagnosticSeverity.Error, contour.Id, RelatedField: "SheetContourId",
-                    RelatedContourIds: matches.Select(s => s.Id).ToImmutableArray()));
+                    RelatedContourIds: matches.Select(s => s.Id).ToImmutableArray(),
+                    Remedy: "请检查图纸中重叠的母板框，或切换到高级模式单板指定母板生成。"));
             }
         }
 
@@ -113,7 +116,8 @@ public static class BatchNcGenerator
             if (sheetGeometry[sheets[i].Id].Intersection(sheetGeometry[sheets[j].Id]).Area > 1e-9)
                 AddUniqueDiagnostic(new("batch.overlapping_sheets",
                     $"母板 {sheets[i].Id}/{sheets[j].Id} 相交，无法安全分组。", DiagnosticSeverity.Error,
-                    RelatedField: "SheetContourId", RelatedContourIds: [sheets[i].Id, sheets[j].Id]));
+                    RelatedField: "SheetContourId", RelatedContourIds: [sheets[i].Id, sheets[j].Id],
+                    Remedy: "请在 CAD 图纸中分离重叠的母板边界，或切换到高级模式单板指定母板生成。"));
         }
 
         if (diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error))
