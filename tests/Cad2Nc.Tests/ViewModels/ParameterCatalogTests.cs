@@ -24,12 +24,12 @@ public sealed class ParameterCatalogTests
     [Fact]
     public void JsonFieldListsMatchPortableSections()
     {
-        Assert.Equal(["toolNumber", "lengthOffset", "toolType", "diameter", "spindleDirection"],
+        Assert.Equal<string>(["toolNumber", "lengthOffset", "toolType", "diameter", "spindleDirection"],
             ParameterCatalog.ToolJsonFields);
         Assert.Equal(16, ParameterCatalog.MachiningJsonFields.Length);
         Assert.Contains("prioritizePartStability", ParameterCatalog.MachiningJsonFields);
         Assert.Contains("leaveSkin", ParameterCatalog.MachiningJsonFields);
-        Assert.Equal(["profile", "toolChange", "useProgramEnvelope", "parkAtEnd", "parkX", "parkY", "parkZ", "emitM17"],
+        Assert.Equal<string>(["profile", "toolChange", "useProgramEnvelope", "parkAtEnd", "parkX", "parkY", "parkZ", "emitM17"],
             ParameterCatalog.MachineJsonFields);
     }
 
