@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -120,7 +121,7 @@ public sealed record ConversionConfig
         void Range(string field, double value, double min, double max) { if (!double.IsFinite(value) || value < min || value > max) errors[field] = $"数值应在 {min:g} 至 {max:g} 之间"; }
         void Resolution(string field, double value)
         {
-            if (errors.ContainsKey(field) || !double.IsFinite(value) || Math.Abs(value) > 1_000_000) return;
+            if (errors.ContainsKey(field) || !double.IsFinite(value) || Math.Abs(value) > GeometryTolerances.MaxAxisMagnitude) return;
             var scaled = (decimal)value * 1000m;
             if (Math.Abs(scaled - Math.Round(scaled)) > 1e-8m) errors[field] = "精度最多为 0.001 mm";
         }
@@ -132,21 +133,22 @@ public sealed record ConversionConfig
         if (!Enum.IsDefined(Tool.SpindleDirection)) errors[nameof(Tool.SpindleDirection)] = "主轴方向无效";
         if (!Enum.IsDefined(Machining.CutDirection)) errors[nameof(Machining.CutDirection)] = "走刀方向无效";
         Range(nameof(Machining.SpindleSpeed), Machining.SpindleSpeed, 1, 999999);
-        Range(nameof(Machining.CuttingFeed), Machining.CuttingFeed, 0.001, 1000000);
-        Range(nameof(Machining.CuttingDepth), Machining.CuttingDepth, -1000000, 1000000);
+        Range(nameof(Machining.CuttingFeed), Machining.CuttingFeed, 0.001, GeometryTolerances.MaxFeedRate);
+        Range(nameof(Machining.CuttingDepth), Machining.CuttingDepth, -GeometryTolerances.MaxAxisMagnitude, GeometryTolerances.MaxAxisMagnitude);
         Range(nameof(Machining.EdgeAllowance), Machining.EdgeAllowance, 0, 10000);
-        Range(nameof(Machining.SafeZ), Machining.SafeZ, 0.1, 1000000);
-        Range(nameof(Machining.PlungeFeed), Machining.PlungeFeed, 0.001, 1000000);
-        Range(nameof(Machining.MaxStepDown), Machining.MaxStepDown, 0.001, 1000000);
-        Range(nameof(Machining.LeaveSkin), Machining.LeaveSkin, 0, 1000000);
+        Range(nameof(Machining.SafeZ), Machining.SafeZ, 0.1, GeometryTolerances.MaxAxisMagnitude);
+        Range(nameof(Machining.PlungeFeed), Machining.PlungeFeed, 0.001, GeometryTolerances.MaxFeedRate);
+        Range(nameof(Machining.MaxStepDown), Machining.MaxStepDown, 0.001, GeometryTolerances.MaxAxisMagnitude);
         if (double.IsFinite(Machining.LeaveSkin) && Machining.LeaveSkin < 0)
             errors[nameof(Machining.LeaveSkin)] = "留皮厚度不能小于 0";
-        Range(nameof(Machining.BoardThickness), Machining.BoardThickness, 0.001, 1000000);
-        Range(nameof(Machining.RampLength), Machining.RampLength, 0.001, 1000000);
-        Range(nameof(Machining.RampFeed), Machining.RampFeed, 0.001, 1000000);
-        Range(nameof(Machine.ParkX), Machine.ParkX, -1000000, 1000000);
-        Range(nameof(Machine.ParkY), Machine.ParkY, -1000000, 1000000);
-        Range(nameof(Machine.ParkZ), Machine.ParkZ, -1000000, 1000000);
+        else
+            Range(nameof(Machining.LeaveSkin), Machining.LeaveSkin, 0, GeometryTolerances.MaxAxisMagnitude);
+        Range(nameof(Machining.BoardThickness), Machining.BoardThickness, 0.001, GeometryTolerances.MaxAxisMagnitude);
+        Range(nameof(Machining.RampLength), Machining.RampLength, 0.001, GeometryTolerances.MaxAxisMagnitude);
+        Range(nameof(Machining.RampFeed), Machining.RampFeed, 0.001, GeometryTolerances.MaxFeedRate);
+        Range(nameof(Machine.ParkX), Machine.ParkX, -GeometryTolerances.MaxAxisMagnitude, GeometryTolerances.MaxAxisMagnitude);
+        Range(nameof(Machine.ParkY), Machine.ParkY, -GeometryTolerances.MaxAxisMagnitude, GeometryTolerances.MaxAxisMagnitude);
+        Range(nameof(Machine.ParkZ), Machine.ParkZ, -GeometryTolerances.MaxAxisMagnitude, GeometryTolerances.MaxAxisMagnitude);
         if (!Enum.IsDefined(Machine.Profile)) errors[nameof(Machine.Profile)] = "机床配置无效";
         if (!Enum.IsDefined(Machine.ToolChange)) errors[nameof(Machine.ToolChange)] = "刀具调用方式无效";
         if (!Enum.IsDefined(OriginMode)) errors[nameof(OriginMode)] = "XY 原点方式无效";
@@ -171,8 +173,8 @@ public sealed record ConversionConfig
             var passCount = Machining.LeaveSkin > 0
                 ? Math.Ceiling((Machining.BoardThickness - Machining.LeaveSkin) / Machining.MaxStepDown - 1e-12) + 1
                 : Math.Ceiling(Math.Abs(SurfaceZ - Machining.CuttingDepth) / Machining.MaxStepDown - 1e-12);
-            if (!double.IsFinite(passCount) || passCount > NcGenerator.MaxDepthPasses)
-                errors[nameof(Machining.MaxStepDown)] = $"分层数量超过 {NcGenerator.MaxDepthPasses} 层上限";
+            if (!double.IsFinite(passCount) || passCount > GeometryTolerances.MaxDepthPasses)
+                errors[nameof(Machining.MaxStepDown)] = $"分层数量超过 {GeometryTolerances.MaxDepthPasses} 层上限";
         }
         Resolution(nameof(Machining.CuttingDepth), Machining.CuttingDepth);
         Resolution(nameof(Machining.SafeZ), Machining.SafeZ);
@@ -249,15 +251,33 @@ public sealed record WorkpieceSetup
 public sealed record PlanningRequest(CadDocument Document, ConversionConfig Config,
     ImmutableDictionary<string, ContourSelection> Selection, long Revision = 0, WorkpieceSetup? Workpiece = null)
 {
-    public string Fingerprint => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-        Document.SourceHash + JsonSerializer.Serialize(Config) + JsonSerializer.Serialize(Workpiece ?? new()) + JsonSerializer.Serialize(Selection.OrderBy(p => p.Key, StringComparer.Ordinal)))));
+    // Cache per immutable PlanningRequest instance without adding record fields
+    // so synthesized Equals, GetHashCode, and `with` copy semantics remain untouched.
+    private static readonly ConditionalWeakTable<PlanningRequest, string> FingerprintCache = new();
+
+    public string Fingerprint => FingerprintCache.GetValue(this, static req =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            req.Document.SourceHash +
+            JsonSerializer.Serialize(req.Config) +
+            JsonSerializer.Serialize(req.Workpiece ?? new()) +
+            JsonSerializer.Serialize(req.Selection.OrderBy(p => p.Key, StringComparer.Ordinal))))));
 }
 
 public sealed record Toolpath(string ContourId, string Layer, ImmutableArray<Point2> Points,
     double OffsetDistance, CutDirection Direction)
 {
     public Bounds2 Bounds => Bounds2.FromPoints(Points);
-    public double Length => Points.Zip(Points.Skip(1), (a, b) => Math.Sqrt(Math.Pow(a.X - b.X, 2) + Math.Pow(a.Y - b.Y, 2))).Sum();
+    public double Length
+    {
+        get
+        {
+            if (Points.IsDefaultOrEmpty || Points.Length < 2) return 0;
+            var total = 0d;
+            for (var i = 0; i < Points.Length - 1; i++)
+                total += GeometryMath.Distance(Points[i], Points[i + 1]);
+            return total;
+        }
+    }
 }
 
 public sealed record FinishedProfile(string ContourId, ImmutableArray<Point2> Points);

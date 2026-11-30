@@ -441,4 +441,94 @@ public sealed class CoreAuditFixesTests : IDisposable
         Assert.Equal("G00 Z5\n", File.ReadAllText(written, Encoding.ASCII));
         Assert.Empty(Directory.GetFiles(directory, "*.tmp"));
     }
+
+    [Fact]
+    public void CadEntityFlattenerResetsAllPerCallStateSafelyAcrossReusedFlattenCalls()
+    {
+        var flattener = new CadEntityFlattener(ImportOptions.Interactive());
+
+        var firstDrawing = Drawing();
+        var elevated = LwRect(0, 0, 50, 40);
+        elevated.Elevation = 15;
+        firstDrawing.Entities.Add(elevated);
+        firstDrawing.Entities.Add(new Line { StartPoint = new(5, 5, 15), EndPoint = new(5, 5, 15) }); // degenerate
+        firstDrawing.Entities.Add(new TextEntity { Value = "NOTE", InsertPoint = new(10, 10, 15) }); // ignored
+
+        var firstLines = flattener.Flatten(firstDrawing, 1.0);
+        Assert.Single(firstLines);
+        Assert.Equal(15, flattener.Elevation, 6);
+        Assert.NotEmpty(flattener.Ignored);
+        Assert.Contains(flattener.Diagnostics, d => d.Code == "geometry.degenerate_skipped");
+
+        var secondDrawing = Drawing();
+        secondDrawing.Entities.Add(LwRect(100, 100, 80, 60));
+
+        var secondLines = flattener.Flatten(secondDrawing, 1.0);
+        Assert.Single(secondLines);
+        Assert.Single(firstLines); // previously returned list was not cleared or mutated
+        Assert.Equal(0, flattener.Elevation, 6);
+        Assert.Empty(flattener.Ignored);
+        Assert.Empty(flattener.Diagnostics);
+        Assert.True(secondLines[0].Line.EnvelopeInternal.MinX >= 99);
+    }
+
+    [Fact]
+    public void TolerantLayerPolygonizerIsolatesGeometryExceptionsButPropagatesUnexpectedInternalErrors()
+    {
+        var factory = new GeometryFactory();
+        var cleanSquare = factory.CreateLineString([new(0, 0), new(20, 0), new(20, 20), new(0, 20), new(0, 0)]);
+        var secondSquare = factory.CreateLineString([new(100, 0), new(120, 0), new(120, 20), new(100, 20), new(100, 0)]);
+        CadLineRecord[] lines =
+        [
+            new("CUT", "LWPOLYLINE", "1", cleanSquare),
+            new("CUT", "LWPOLYLINE", "2", secondSquare),
+        ];
+
+        // Expected TopologyException on second component is isolated while the clean component still extracts.
+        var topologyPolygonizer = new TolerantLayerPolygonizer(
+            ImportOptions.Interactive(),
+            factory,
+            (component, _) =>
+            {
+                if (component[0].Handle == "2")
+                    throw new TopologyException("Simulated NTS robustness failure");
+                return component[0].Line;
+            });
+        var rings = new List<CadGeometryExtractor.RingRecord>();
+        var diagnostics = new List<Diagnostic>();
+        topologyPolygonizer.PolygonizeLayerTolerant(
+            "CUT", lines, 1e-4, rings, new(StringComparer.Ordinal), new(), diagnostics, CancellationToken.None);
+
+        Assert.Single(rings);
+        Assert.Equal(400, rings[0].Polygon.Area, 6);
+        Assert.Contains(diagnostics, d => d.Code == "geometry.isolated_conflict");
+
+        // Unexpected internal bug (NullReferenceException) must propagate instead of being mislabeled as crossing linework.
+        var buggyPolygonizer = new TolerantLayerPolygonizer(
+            ImportOptions.Interactive(),
+            factory,
+            (_, _) => throw new NullReferenceException("Simulated internal bug"));
+        Assert.Throws<NullReferenceException>(() => buggyPolygonizer.PolygonizeLayerTolerant(
+            "CUT", lines, 1e-4, [], new(StringComparer.Ordinal), new(), [], CancellationToken.None));
+    }
+
+    [Fact]
+    public void PlanningRequestFingerprintCachesWithoutBreakingRecordEqualityOrWithCopies()
+    {
+        var doc = PlannerTests.Document(
+            PlannerTests.Rectangle("A", 0, 0, 20, 20),
+            PlannerTests.Rectangle("B", 40, 0, 20, 20));
+        var selection = doc.DefaultSelection;
+        var req1 = new PlanningRequest(doc, new(), selection);
+        var req2 = new PlanningRequest(doc, new(), selection);
+
+        var fp1 = req1.Fingerprint;
+        Assert.True(ReferenceEquals(fp1, req1.Fingerprint));
+        Assert.Equal(req1, req2);
+        Assert.Equal(fp1, req2.Fingerprint);
+
+        var modified = req1 with { Selection = req1.Selection.SetItem("B", new(false)) };
+        Assert.NotEqual(fp1, modified.Fingerprint);
+        Assert.True(ReferenceEquals(modified.Fingerprint, modified.Fingerprint));
+    }
 }

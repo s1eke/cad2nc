@@ -134,4 +134,86 @@ public sealed class BatchNcGeneratorTests
         }
         finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
     }
+
+    [Fact]
+    public void WriteRollsBackCommittedFilesAndRestoresExistingTargetsOnMidBatchFailure()
+    {
+        var document = PlannerTests.Document(
+            PlannerTests.Rectangle("S1", 0, 0, 100, 100, sheet: true),
+            PlannerTests.Rectangle("A", 10, 10, 20, 20),
+            PlannerTests.Rectangle("S2", 200, 0, 100, 100, sheet: true),
+            PlannerTests.Rectangle("B", 210, 10, 20, 20));
+        var result = BatchNcGenerator.Generate(document, ConfigurationDefaults.Lnc(), fileStem: "atomic");
+        Assert.True(result.Succeeded);
+        Assert.Equal(2, result.Programs.Length);
+
+        var directory = Path.Combine(Path.GetTempPath(), "cad2nc-batch-rollback-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var firstTarget = Path.Combine(directory, "atomic_01.nc");
+            var secondTarget = Path.Combine(directory, "atomic_02.nc");
+            File.WriteAllText(firstTarget, "EXISTING_BOARD_1");
+            File.WriteAllText(secondTarget, "EXISTING_BOARD_2");
+
+            var moves = 0;
+            Assert.Throws<IOException>(() => BatchNcGenerator.WriteCore(directory, result, (src, dst) =>
+            {
+                if (++moves == 2) throw new IOException("Simulated failure moving second file.");
+                File.Move(src, dst, overwrite: true);
+            }));
+
+            Assert.Equal("EXISTING_BOARD_1", File.ReadAllText(firstTarget));
+            Assert.Equal("EXISTING_BOARD_2", File.ReadAllText(secondTarget));
+            Assert.Empty(Directory.GetFiles(directory, "*.tmp"));
+            Assert.Empty(Directory.GetFiles(directory, "*.bak"));
+
+            // Also verify rollback deletes a newly created first file when it did not previously exist.
+            File.Delete(firstTarget);
+            File.Delete(secondTarget);
+            moves = 0;
+            Assert.Throws<IOException>(() => BatchNcGenerator.WriteCore(directory, result, (src, dst) =>
+            {
+                if (++moves == 2) throw new IOException("Simulated failure moving second new file.");
+                File.Move(src, dst, overwrite: true);
+            }));
+
+            Assert.False(File.Exists(firstTarget));
+            Assert.False(File.Exists(secondTarget));
+            Assert.Empty(Directory.GetFiles(directory, "*.tmp"));
+            Assert.Empty(Directory.GetFiles(directory, "*.bak"));
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public void WriteStagesAllTempFilesBeforeModifyingAnyTarget()
+    {
+        var document = PlannerTests.Document(
+            PlannerTests.Rectangle("S1", 0, 0, 100, 100, sheet: true),
+            PlannerTests.Rectangle("A", 10, 10, 20, 20),
+            PlannerTests.Rectangle("S2", 200, 0, 100, 100, sheet: true),
+            PlannerTests.Rectangle("B", 210, 10, 20, 20));
+        var result = BatchNcGenerator.Generate(document, ConfigurationDefaults.Lnc(), fileStem: "stage");
+        var corrupted = result with
+        {
+            Programs = [result.Programs[0], result.Programs[1] with { Code = "G00 X0\n中文非法字符\nM30\n" }]
+        };
+
+        var directory = Path.Combine(Path.GetTempPath(), "cad2nc-batch-stage-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var firstTarget = Path.Combine(directory, "stage_01.nc");
+            File.WriteAllText(firstTarget, "ORIGINAL_1");
+
+            Assert.Throws<System.Text.EncoderFallbackException>(() => BatchNcGenerator.Write(directory, corrupted));
+
+            Assert.Equal("ORIGINAL_1", File.ReadAllText(firstTarget));
+            Assert.False(File.Exists(Path.Combine(directory, "stage_02.nc")));
+            Assert.Empty(Directory.GetFiles(directory, "*.tmp"));
+            Assert.Empty(Directory.GetFiles(directory, "*.bak"));
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+    }
 }

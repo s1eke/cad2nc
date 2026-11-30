@@ -13,11 +13,10 @@ public sealed record NcDocument(string SourcePath, string Code, IReadOnlyList<st
 
 public static class NcDocumentReader
 {
-    public const int MaxBytes = 32 * 1024 * 1024;
-    public const int MaxLines = 1_000_000;
-    public const int MaxMotions = 1_000_000;
-    public const int MaxPreviewPoints = 2_000_000;
-    private const int MaxParameterValues = 10_000;
+    public const int MaxBytes = NcPlaybackLimits.MaxBytes;
+    public const int MaxLines = NcPlaybackLimits.MaxLines;
+    public const int MaxMotions = NcPlaybackLimits.MaxMotions;
+    public const int MaxPreviewPoints = NcPlaybackLimits.MaxPreviewPoints;
 
     public static async Task<NcDocument> ReadAsync(string path, CancellationToken cancellationToken = default)
     {
@@ -67,7 +66,8 @@ public static class NcDocumentReader
             }
         }
         var parameters = ReadParameters(lines, token, notices);
-        NcPlaybackProgram? program = null; string? playbackError = null;
+        NcPlaybackProgram? program = null;
+        string? playbackError = null;
         try { program = NcPlaybackParser.ParseExternal(code, token, notices); }
         catch (InvalidDataException error) { playbackError = error.Message; }
         if (program is not null)
@@ -81,27 +81,37 @@ public static class NcDocumentReader
 
     private static List<NcParameter> ReadParameters(List<string> lines, CancellationToken token, List<NcNotice> notices)
     {
-        var result = new List<NcParameter>(); var unique = new HashSet<(string, string)>();
-        var scale = 1d; var feedMode = 94d; var omitted = false; var hasPause = false;
+        var result = new List<NcParameter>();
+        var unique = new HashSet<(string, string)>();
+        var scale = 1d;
+        var feedMode = 94d;
+        var omitted = false;
+        var hasPause = false;
+        var words = new List<(char Letter, double Value)>(16);
+        var scratch = new StringBuilder(160);
+
         for (var lineIndex = 0; lineIndex < lines.Count; lineIndex++)
         {
             token.ThrowIfCancellationRequested();
-            List<(char Letter, double Value)> words;
             try
             {
-                var block = NcPlaybackParser.StripComments(lines[lineIndex], lineIndex);
-                if (block.Length == 0 || block == "%") continue;
-                words = NcPlaybackParser.ReadWords(block, lineIndex);
+                var block = GCodeLexer.StripCommentsSpan(lines[lineIndex], lineIndex, scratch);
+                if (block.Length == 0 || (block.Length == 1 && block[0] == '%')) continue;
+                GCodeLexer.ReadWords(block, lineIndex, words);
             }
             catch (InvalidDataException) { continue; }
             // Parameters remain source declarations even when an unsupported instruction prevents playback.
-            var units = words.LastOrDefault(w => w.Letter == 'G' && w.Value is 20 or 21);
-            if (units.Letter == 'G') scale = units.Value == 20 ? 25.4 : 1;
-            var feedWord = words.LastOrDefault(w => w.Letter == 'G' && w.Value is 93 or 94 or 95);
-            if (feedWord.Letter == 'G') feedMode = feedWord.Value;
-            foreach (var (letter, value) in words)
+            for (var i = 0; i < words.Count; i++)
             {
-                string? name = null; var text = NcPlaybackParser.Number(value);
+                var (letter, value) = words[i];
+                if (letter == 'G' && value is 20 or 21) scale = value == 20 ? 25.4 : 1;
+                else if (letter == 'G' && value is 93 or 94 or 95) feedMode = value;
+            }
+            for (var i = 0; i < words.Count; i++)
+            {
+                var (letter, value) = words[i];
+                string? name = null;
+                var text = GCodeLexer.Number(value);
                 switch (letter)
                 {
                     case 'O': name = "程序号 O"; break;
@@ -110,7 +120,7 @@ public static class NcDocumentReader
                     case 'S': name = "主轴设定 S"; break;
                     case 'F':
                         name = "进给 F";
-                        text += feedMode == 93 ? " min⁻¹（G93）" : feedMode == 95 ? (scale == 1 ? " mm/rev（G95）" : " in/rev（G95）") : scale == 1 ? " mm/min" : " in/min（" + NcPlaybackParser.Number(value * scale) + " mm/min）";
+                        text += feedMode == 93 ? " min⁻¹（G93）" : feedMode == 95 ? (scale == 1 ? " mm/rev（G95）" : " in/rev（G95）") : scale == 1 ? " mm/min" : " in/min（" + GCodeLexer.Number(value * scale) + " mm/min）";
                         break;
                     case 'G':
                         if (value is 20 or 21) { name = "编程单位"; text = value == 20 ? "G20 英寸" : "G21 毫米"; }
@@ -126,7 +136,7 @@ public static class NcDocumentReader
                         break;
                 }
                 if (name is null || unique.Contains((name, text))) continue;
-                if (result.Count == MaxParameterValues) { omitted = true; continue; }
+                if (result.Count == NcPlaybackLimits.MaxParameterValues) { omitted = true; continue; }
                 unique.Add((name, text));
                 result.Add(new(name, text, lineIndex));
             }

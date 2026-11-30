@@ -10,7 +10,7 @@ namespace Cad2Nc.Core;
 /// </summary>
 internal static class RouteGeometryHelper
 {
-    internal const double AxisResolution = 0.001;
+    internal const double AxisResolution = GeometryTolerances.AxisResolution;
     private static readonly GeometryFactory Factory = new();
 
     internal readonly record struct QuantizedRoute(
@@ -21,21 +21,14 @@ internal static class RouteGeometryHelper
     internal readonly record struct RoutePosition(Point2 Point, int NextSegmentIndex);
 
     /// <summary>Rounds exactly as the NC axis formatter (including negative zero cleanup).</summary>
-    internal static double Quantize(double value)
-    {
-        if (!double.IsFinite(value)) return value;
-        if (Math.Abs(value) < AxisResolution / 2) return 0;
-        return Math.Round(value, 3, MidpointRounding.AwayFromZero);
-    }
+    internal static double Quantize(double value) => GeometryMath.QuantizeAxis(value);
 
-    internal static Point2 Quantize(Point2 point) => new(Quantize(point.X), Quantize(point.Y));
+    internal static Point2 Quantize(Point2 point) => GeometryMath.QuantizeAxis(point);
 
     /// <summary>
     /// Quantizes an explicit closed route and rejects zero-length segments or a
     /// route which is no longer a valid positive-area polygon after rounding.
-    /// The returned points retain the explicit closing point.  Keeping this
-    /// validity check here makes planner candidate filtering agree with the
-    /// NC writer's final preflight, which emits the same 0.001 mm coordinates.
+    /// The returned points retain the explicit closing point.
     /// </summary>
     internal static bool TryQuantizeClosedRoute(IReadOnlyList<Point2> route, out QuantizedRoute quantized)
     {
@@ -63,7 +56,7 @@ internal static class RouteGeometryHelper
         var result = new QuantizedRoute(points, lengths.MoveToImmutable(), perimeter);
         // Quantization can introduce a crossing, collapse a lobe, or turn a
         // very small loop into a zero-area ring even when every individual
-        // segment remains non-zero.  Such a route cannot be emitted safely.
+        // segment remains non-zero. Such a route cannot be emitted safely.
         try
         {
             var coordinates = new Coordinate[points.Length];
@@ -75,36 +68,20 @@ internal static class RouteGeometryHelper
         }
         catch (ArgumentException)
         {
-            // NTS can reject malformed/overflowing rings at construction time.
-            // Treat those the same as any other quantized candidate that cannot
-            // be emitted; callers can then apply their documented fallback.
             return false;
         }
         catch (TopologyException)
         {
-            // Robustness failures are data-level invalidity here, not a reason
-            // to abort an otherwise independent candidate evaluation.
             return false;
         }
         quantized = result;
         return true;
     }
 
-    /// <summary>
-    /// Finds the point reached after travelling a distance along a quantized,
-    /// repeatedly closed route. Distances beyond one lap wrap deterministically.
-    /// </summary>
     internal static bool TryAdvanceAlongClosedRoute(IReadOnlyList<Point2> route, double distance,
         out RoutePosition position)
         => TryAdvanceAlongClosedRoute(route, distance, out position, out _);
 
-    /// <summary>
-    /// Finds the same endpoint as <see cref="TryAdvanceAlongClosedRoute(IReadOnlyList{Point2},double,out RoutePosition)"/>
-    /// and reports whether the quantized ramp contains at least one effective XY
-    /// move.  A positive geometric distance can still round to the entry point
-    /// when it is shorter than the output coordinate quantum; callers must not
-    /// claim such a ramp is usable.
-    /// </summary>
     internal static bool TryAdvanceAlongClosedRoute(IReadOnlyList<Point2> route, double distance,
         out RoutePosition position, out bool hasEffectiveMovement)
     {
@@ -115,10 +92,6 @@ internal static class RouteGeometryHelper
         return TryAdvanceAlongQuantizedRoute(quantized, 0, distance, out position, out hasEffectiveMovement);
     }
 
-    /// <summary>
-    /// Advances along an already-validated quantized closed route starting at
-    /// <paramref name="startVertexIndex"/> without re-validating polygon topology.
-    /// </summary>
     internal static bool TryAdvanceAlongQuantizedRoute(QuantizedRoute quantized, int startVertexIndex,
         double distance, out RoutePosition position, out bool hasEffectiveMovement)
     {
@@ -164,13 +137,9 @@ internal static class RouteGeometryHelper
             remaining -= length;
         }
 
-        // Floating-point accumulation can leave a residual smaller than the
-        // final tolerance. In that case the mathematically closed endpoint is
-        // the start point, which is also what the NC writer emits.
         position = new(startPoint, startVertexIndex);
         return true;
     }
 
-    internal static double Distance(Point2 a, Point2 b) =>
-        Math.Sqrt(Math.Pow(a.X - b.X, 2) + Math.Pow(a.Y - b.Y, 2));
+    internal static double Distance(Point2 a, Point2 b) => GeometryMath.Distance(a, b);
 }
