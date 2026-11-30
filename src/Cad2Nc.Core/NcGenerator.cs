@@ -99,9 +99,10 @@ public static class NcGenerator
             Line($"T{tool.ToolNumber.ToString(Invariant)}{(machine.ToolChange == ToolChangeMode.ToolWithM06 ? " M06" : "")}");
             Line($"{(tool.SpindleDirection == SpindleDirection.Clockwise ? "M03" : "M04")} S{machining.SpindleSpeed.ToString(Invariant)}");
             Line($"G43 H{tool.LengthOffset.ToString(Invariant)}");
-            // Retract Z independently to SafeZ before the first XY rapid so the
-            // cutter clears stock and clamps regardless of starting spindle height.
-            Line($"G00 Z{safeZ} F{lncRetractFeed}");
+            // Keep the 4-line LNC header byte-for-byte aligned with the field-verified
+            // BaoYuan dialect and committed examples/lnc_sheet_mm-*.nc golden output.
+            // The first rapid block includes Z{safeZ} directly; subsequent operations
+            // always retract via G00 Z{safeZ} F{lncRetractFeed} at the end of each pass.
         }
         else
         {

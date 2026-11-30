@@ -175,7 +175,7 @@ public sealed class CoreAuditFixesTests : IDisposable
     }
 
     [Fact]
-    public void NcGeneratorWriteHandlesEmptySourcePathAndLncEmitsInitialSafeZRetract()
+    public void NcGeneratorWriteHandlesEmptySourcePathAndLncPreservesDialectHeader()
     {
         var drawing = Drawing();
         drawing.Entities.Add(LwRect(0, 0, 1220, 2745));
@@ -186,10 +186,14 @@ public sealed class CoreAuditFixesTests : IDisposable
         var config = ConfigurationDefaults.Lnc();
         var plan = ToolpathPlanner.Generate(new(document, config, document.DefaultSelection));
         var code = NcGenerator.Generate(plan);
-        var g43Index = code.IndexOf("G43 H2\n", StringComparison.Ordinal);
-        var retractIndex = code.IndexOf("G00 Z45.000 F9000\n", StringComparison.Ordinal);
-        var firstXyRapidIndex = code.IndexOf("G00 X", StringComparison.Ordinal);
-        Assert.True(g43Index >= 0 && retractIndex > g43Index && firstXyRapidIndex > retractIndex);
+        var formatted = NcGenerator.FormatForMachine(code, config, windowsLineEndings: false);
+        var lines = formatted.Split('\n');
+        Assert.Equal("G54 G49 G90", lines[0]);
+        Assert.Equal("T2", lines[1]);
+        Assert.Equal("M03 S18000", lines[2]);
+        Assert.Equal("G43 H2", lines[3]);
+        Assert.StartsWith("G00 X", lines[4]);
+        Assert.EndsWith(" Z45.000 F12000", lines[4]);
         Assert.NotEmpty(NcPlaybackParser.ParseGenerated(code, config).Motions);
 
         var output = Path.Combine(directory, "empty-source.nc");
