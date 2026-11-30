@@ -12,12 +12,18 @@ namespace Cad2Nc.App.Controls;
 /// </summary>
 public sealed class ContourGround : Canvas
 {
+    [ThreadStatic]
+    private static SolidColorBrush? s_lightStroke;
+    [ThreadStatic]
+    private static SolidColorBrush? s_darkStroke;
+
     private readonly ShapePath _path = new()
     {
         StrokeThickness = 1.0,
         Stretch = Stretch.None,
         IsHitTestVisible = false
     };
+    private RectangleGeometry? _clipRect;
 
     private double _lastWidth = double.NaN;
     private double _lastHeight = double.NaN;
@@ -62,9 +68,9 @@ public sealed class ContourGround : Canvas
         }
 
         var dark = ActualTheme == ElementTheme.Dark;
-        _path.Stroke = new SolidColorBrush(dark
-            ? Color.FromArgb(0x17, 0xED, 0xED, 0xED)
-            : Color.FromArgb(0x17, 0x16, 0x16, 0x16));
+        _path.Stroke = dark
+            ? (s_darkStroke ??= new SolidColorBrush(Color.FromArgb(0x17, 0xED, 0xED, 0xED)))
+            : (s_lightStroke ??= new SolidColorBrush(Color.FromArgb(0x17, 0x16, 0x16, 0x16)));
     }
 
     private void RebuildGeometry(double width, double height)
@@ -84,7 +90,9 @@ public sealed class ContourGround : Canvas
         _lastWidth = width;
         _lastHeight = height;
 
-        Clip = new RectangleGeometry { Rect = new Rect(0, 0, width, height) };
+        _clipRect ??= new RectangleGeometry();
+        _clipRect.Rect = new Rect(0, 0, width, height);
+        Clip = _clipRect;
 
         var rx = Math.Min(width * 0.85, Math.Clamp(width * 0.46, 180, 560));
         var ry = Math.Min(height * 0.85, Math.Clamp(height * 0.48, 160, 440));

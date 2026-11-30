@@ -16,12 +16,18 @@ public sealed class HatchOverlay : Canvas
     private const double StrokeWidth = 1.5;
     private const int MaxLines = 2000;
 
+    [ThreadStatic]
+    private static SolidColorBrush? s_lightStroke;
+    [ThreadStatic]
+    private static SolidColorBrush? s_darkStroke;
+
     private readonly ShapePath _path = new()
     {
         StrokeThickness = StrokeWidth,
         Stretch = Stretch.None,
         IsHitTestVisible = false
     };
+    private RectangleGeometry? _clipRect;
 
     private double _lastWidth = double.NaN;
     private double _lastHeight = double.NaN;
@@ -66,9 +72,9 @@ public sealed class HatchOverlay : Canvas
         }
 
         var dark = ActualTheme == ElementTheme.Dark;
-        _path.Stroke = new SolidColorBrush(dark
-            ? Color.FromArgb(0x38, 0xED, 0xED, 0xED)
-            : Color.FromArgb(0x38, 0x16, 0x16, 0x16));
+        _path.Stroke = dark
+            ? (s_darkStroke ??= new SolidColorBrush(Color.FromArgb(0x38, 0xED, 0xED, 0xED)))
+            : (s_lightStroke ??= new SolidColorBrush(Color.FromArgb(0x38, 0x16, 0x16, 0x16)));
     }
 
     private void RebuildGeometry(double width, double height)
@@ -88,7 +94,9 @@ public sealed class HatchOverlay : Canvas
         _lastWidth = width;
         _lastHeight = height;
 
-        Clip = new RectangleGeometry { Rect = new Rect(0, 0, width, height) };
+        _clipRect ??= new RectangleGeometry();
+        _clipRect.Rect = new Rect(0, 0, width, height);
+        Clip = _clipRect;
 
         var geometry = new PathGeometry();
         var startX = Math.Floor(-height / Step) * Step;
