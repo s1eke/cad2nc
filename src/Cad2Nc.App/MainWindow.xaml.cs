@@ -37,6 +37,7 @@ public sealed partial class MainWindow : Window
     private bool _rootLoaded;
     private bool _syncingViewport;
     private bool _fitSceneAfterLayout;
+    private bool _forceFitAfterLayout;
     private bool _sceneFitQueued;
     private bool _layoutQueued;
 
@@ -154,6 +155,11 @@ public sealed partial class MainWindow : Window
         {
             if (!_syncingViewport && _session.Document is not null)
                 _session.CurrentView = _session.CurrentView with { CenterX = view.CenterX, CenterY = view.CenterY, Scale = view.Scale, HasViewport = true };
+        };
+        Preview.AutoFitReset += (_, _) =>
+        {
+            if (_session.Document is not null && _session.CurrentView.HasViewport)
+                _session.CurrentView = _session.CurrentView with { HasViewport = false };
         };
 
         Root.Loaded += async (_, _) =>
@@ -484,7 +490,12 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void SyncCanvasScene(bool fit) => _sceneBuilder.SyncScene(Preview, ViewModel, fit);
+    private void SyncCanvasScene(bool fit)
+    {
+        _syncingViewport = true;
+        try { _sceneBuilder.SyncScene(Preview, ViewModel, fit); }
+        finally { _syncingViewport = false; }
+    }
 
     private void SyncPlaybackProgramToCanvas()
     {
@@ -499,17 +510,22 @@ public sealed partial class MainWindow : Window
     {
         if (!_fitSceneAfterLayout || _sceneFitQueued || !ViewModel.IsWorkbenchPage || CanvasPanel.Visibility != Visibility.Visible) return;
         _sceneFitQueued = true;
-        DispatcherQueue.TryEnqueue(() =>
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             _sceneFitQueued = false;
             if (!_fitSceneAfterLayout || !ViewModel.IsWorkbenchPage || CanvasPanel.Visibility != Visibility.Visible) return;
             _syncingViewport = true;
             try
             {
+                WorkArea.UpdateLayout();
                 Preview.UpdateLayout();
                 if (Preview.ActualWidth < 10 || Preview.ActualHeight < 10) return;
+                var force = _forceFitAfterLayout;
                 _fitSceneAfterLayout = false;
-                if (_session.Document is not null && _session.CurrentView.HasViewport) return;
+                _forceFitAfterLayout = false;
+                if (!force && _session.Document is not null && _session.CurrentView.HasViewport) return;
+                if (force && _session.Document is not null && _session.CurrentView.HasViewport)
+                    _session.CurrentView = _session.CurrentView with { HasViewport = false };
                 Preview.FitToContent();
             }
             finally { _syncingViewport = false; }
@@ -648,7 +664,17 @@ public sealed partial class MainWindow : Window
 
     private void ToggleLeft_Click(object sender, RoutedEventArgs e) => ToggleLeftPanel();
     private void ToggleRight_Click(object sender, RoutedEventArgs e) => ToggleRightPanel();
-    private void Fit_Click(object sender, RoutedEventArgs e) => Preview.FitToContent();
+    private void Fit_Click(object sender, RoutedEventArgs e)
+    {
+        _syncingViewport = true;
+        try
+        {
+            if (_session.Document is not null && _session.CurrentView.HasViewport)
+                _session.CurrentView = _session.CurrentView with { HasViewport = false };
+            Preview.FitToContent();
+        }
+        finally { _syncingViewport = false; }
+    }
     private void LocateSelection_Click(object sender, RoutedEventArgs e) => FocusSelectionOnCanvas();
     private void ShowResults_Click(object sender, RoutedEventArgs e) => OpenResultsPanel(ViewModel.IsNcDocument ? null : WorkbenchResultRoute.Summary);
     private void ShowPreview_Click(object sender, RoutedEventArgs e) { ViewModel.NarrowActivePanel = null; ViewModel.IsResultsExpanded = false; ViewModel.NavigateCommand.Execute(AppPage.Workbench); ApplyLayout(); }
@@ -745,13 +771,18 @@ public sealed partial class MainWindow : Window
         catch (Exception error) { ViewModel.ShowNotice("无法生成完整刀路", error.Message, NoticeSeverity.Error); }
         finally
         {
-            _fitSceneAfterLayout = _session.GenerationOutcome == GenerationOutcome.Succeeded &&
-                _session.Plan is not null && !_session.HasStalePlan && !_session.CurrentView.HasViewport;
+            var succeeded = _session.GenerationOutcome == GenerationOutcome.Succeeded &&
+                (_session.Plan is not null || _session.IsBatchMode) && !_session.HasStalePlan;
             var ui = ViewModel.UiState;
             ViewModel.IsResultsDrawerOpen = ui.ResultRoute == WorkbenchResultRoute.Diagnostics;
             ViewModel.ActiveResultRoute = ui.ResultRoute;
             if (ViewModel.IsResultsDrawerOpen && Root.ActualWidth < 900) ViewModel.NarrowActivePanel = "results";
             else if (!ViewModel.IsResultsDrawerOpen && ViewModel.NarrowActivePanel == "results") ViewModel.NarrowActivePanel = null;
+            if (succeeded)
+            {
+                _fitSceneAfterLayout = true;
+                _forceFitAfterLayout = true;
+            }
             ApplyLayout();
         }
     }

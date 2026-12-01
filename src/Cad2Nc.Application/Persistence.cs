@@ -23,7 +23,7 @@ public sealed record ViewState
     public bool InspectionPanelOpen { get; init; } = true;
     public double LeftWidth { get; init; } = 240;
     public double RightWidth { get; init; } = 320;
-    public double ResultHeightRatio { get; init; } = 0.28;
+    public double ResultHeightRatio { get; init; } = 0.23;
     public string ActiveInspector { get; init; } = "Contours";
     public string Theme { get; init; } = "Default";
     public ViewState Sanitize() => this with
@@ -33,7 +33,7 @@ public sealed record ViewState
         Scale = double.IsFinite(Scale) && Scale > 0 ? Math.Clamp(Scale, 1e-7, 1e7) : 1,
         LeftWidth = double.IsFinite(LeftWidth) ? Math.Clamp(LeftWidth, 240, 400) : 240,
         RightWidth = double.IsFinite(RightWidth) ? Math.Clamp(RightWidth, 320, 480) : 320,
-        ResultHeightRatio = double.IsFinite(ResultHeightRatio) ? Math.Clamp(ResultHeightRatio, 0.22, 0.55) : 0.28,
+        ResultHeightRatio = double.IsFinite(ResultHeightRatio) ? Math.Clamp(ResultHeightRatio, 0.22, 0.55) : 0.23,
         ActiveInspector = ActiveInspector is "Contours" or "Parameters" ? ActiveInspector : "Contours",
         Theme = Theme is "Light" or "Dark" ? Theme : "Default"
     };

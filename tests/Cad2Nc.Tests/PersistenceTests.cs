@@ -21,7 +21,7 @@ public sealed class PersistenceTests : IDisposable
         var defaults = new ViewState();
         Assert.Equal(240, defaults.LeftWidth);
         Assert.Equal(320, defaults.RightWidth);
-        Assert.Equal(0.28, defaults.ResultHeightRatio);
+        Assert.Equal(0.23, defaults.ResultHeightRatio);
         Assert.Equal("Contours", defaults.ActiveInspector);
 
         var minimum = new ViewState
@@ -49,7 +49,7 @@ public sealed class PersistenceTests : IDisposable
         }.Sanitize();
         Assert.Equal(240, nonfinite.LeftWidth);
         Assert.Equal(320, nonfinite.RightWidth);
-        Assert.Equal(0.28, nonfinite.ResultHeightRatio);
+        Assert.Equal(0.23, nonfinite.ResultHeightRatio);
         Assert.Equal("Contours", nonfinite.ActiveInspector);
     }
 
@@ -72,7 +72,7 @@ public sealed class PersistenceTests : IDisposable
         Assert.Null(reopened.LoadWarning);
         Assert.Equal(380, reopened.LastView.LeftWidth);
         Assert.Equal(440, reopened.LastView.RightWidth);
-        Assert.Equal(0.28, reopened.LastView.ResultHeightRatio);
+        Assert.Equal(0.23, reopened.LastView.ResultHeightRatio);
         Assert.Equal("Contours", reopened.LastView.ActiveInspector);
         Assert.Equal(1, JsonNode.Parse(File.ReadAllText(SettingsPath))!["schemaVersion"]!.GetValue<int>());
     }

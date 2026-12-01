@@ -34,7 +34,7 @@ public sealed class CadCanvas : UserControl
     private CachedPath[] _renderOrder = [];
     private readonly HashSet<string> _focused = [];
     private double _referenceX, _referenceY, _centerX, _centerY, _scale = 1;
-    private bool _pendingFit = true, _dragging;
+    private bool _pendingFit = true, _autoFit = true, _dragging;
     private Windows.Foundation.Point _lastPointer;
     private bool _showSource = true, _showFinished = true, _showRapid = true;
     private bool _showToolpaths = true, _showDirections = true, _staticDirty = true, _released, _isPlanStale;
@@ -125,6 +125,7 @@ public sealed class CadCanvas : UserControl
     public event EventHandler<ContourPickedEventArgs>? ContourPicked;
     public event EventHandler<ScenePoint>? CoordinateChanged;
     public event EventHandler<CanvasViewport>? ViewportChanged;
+    public event EventHandler? AutoFitReset;
     public ScenePoint Origin { get => _origin; set { if (_origin == value) return; _origin = value; InvalidateScene(); } }
     public string OriginLabel { get => _originLabel; set { if (_originLabel == value) return; _originLabel = value; InvalidateScene(); } }
     public string EmptyTitle { get => _emptyTitle; set { if (_emptyTitle == value) return; _emptyTitle = value; InvalidateScene(); } }
@@ -160,7 +161,11 @@ public sealed class CadCanvas : UserControl
     }
 
     private void Canvas_CreateResources(CanvasControl sender, CanvasCreateResourcesEventArgs args) => ReleaseDrawingCaches();
-    private void Canvas_SizeChanged(object sender, SizeChangedEventArgs e) { if (_pendingFit) FitToContent(); else InvalidateScene(true); }
+    private void Canvas_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_pendingFit || _autoFit) FitEntries(_entries, keepAutoFit: true, notifyViewport: false);
+        else InvalidateScene(true);
+    }
     private void Canvas_PointerCaptureLost(object sender, PointerRoutedEventArgs e) => _dragging = false;
     private void CadCanvas_Unloaded(object sender, RoutedEventArgs e) => ReleaseDrawingCaches();
 
@@ -288,21 +293,21 @@ public sealed class CadCanvas : UserControl
     {
         if (!double.IsFinite(viewport.CenterX) || !double.IsFinite(viewport.CenterY) || !double.IsFinite(viewport.Scale) || viewport.Scale <= 0) return;
         _centerX = viewport.CenterX - _referenceX; _centerY = viewport.CenterY - _referenceY;
-        _scale = Math.Clamp(viewport.Scale, 1e-7, 1e7); _pendingFit = false; InvalidateScene(true);
+        _scale = Math.Clamp(viewport.Scale, 1e-7, 1e7); _pendingFit = false; _autoFit = false; InvalidateScene(true);
     }
     private void NotifyViewport() => ViewportChanged?.Invoke(this, GetViewport());
 
-    public void FitToContent() => FitEntries(_entries);
+    public void FitToContent() => FitEntries(_entries, keepAutoFit: true, notifyViewport: false);
 
     public void FitToSelection()
     {
         var selected = _entries.Where(e => _focused.Contains(e.Path.Id) && e.Path.Kind != ScenePathKind.Rapid).ToArray();
-        if (selected.Length > 0) FitEntries(selected);
+        if (selected.Length > 0) FitEntries(selected, keepAutoFit: false, notifyViewport: true);
     }
 
-    private void FitEntries(ReadOnlySpan<CachedPath> entries)
+    private void FitEntries(ReadOnlySpan<CachedPath> entries, bool keepAutoFit, bool notifyViewport)
     {
-        if (_canvas.ActualWidth < 10 || _canvas.ActualHeight < 10) { _pendingFit = true; return; }
+        if (_canvas.ActualWidth < 10 || _canvas.ActualHeight < 10) { _pendingFit = true; _autoFit = keepAutoFit; return; }
         var minX = double.PositiveInfinity;
         var minY = double.PositiveInfinity;
         var maxX = double.NegativeInfinity;
@@ -318,17 +323,24 @@ public sealed class CadCanvas : UserControl
             if (entry.MaxY > maxY) maxY = entry.MaxY;
             hasAny = true;
         }
-        if (!hasAny) { _pendingFit = true; InvalidateScene(true); return; }
+        if (!hasAny) { _pendingFit = true; _autoFit = keepAutoFit; InvalidateScene(true); return; }
         _referenceX = minX;
         _referenceY = minY;
+        var spanX = Math.Max(maxX - minX, 1);
+        var spanY = Math.Max(maxY - minY, 1);
+        var sidePadding = Math.Clamp(Math.Min(_canvas.ActualWidth, _canvas.ActualHeight) * .08, 16, 48);
+        var topPadding = Math.Clamp(_canvas.ActualHeight * .06, 16, 36);
+        // Reserve bottom breathing room for the floating legend bar (~40 DIP) plus the G54 origin label below minY (~22 DIP).
+        var bottomPadding = _canvas.ActualHeight > 220 ? Math.Max(topPadding + 44, 74) : topPadding + 24;
+        var availW = Math.Max(20, _canvas.ActualWidth - sidePadding * 2);
+        var availH = Math.Max(20, _canvas.ActualHeight - topPadding - bottomPadding);
+        _scale = Math.Clamp(Math.Min(availW / spanX, availH / spanY), 1e-7, 1e7);
         _centerX = (maxX - minX) / 2;
-        _centerY = (maxY - minY) / 2;
-        var padding = Math.Clamp(Math.Min(_canvas.ActualWidth, _canvas.ActualHeight) * .1, 12, 54);
-        _scale = Math.Clamp(Math.Min(Math.Max(20, _canvas.ActualWidth - padding * 2) / Math.Max(maxX - minX, 1),
-            Math.Max(20, _canvas.ActualHeight - padding * 2) / Math.Max(maxY - minY, 1)), 1e-7, 1e7);
+        _centerY = (maxY - minY) / 2 - (bottomPadding - topPadding) / (2 * _scale);
         _pendingFit = false;
+        _autoFit = keepAutoFit;
         InvalidateScene(true);
-        NotifyViewport();
+        if (notifyViewport) NotifyViewport();
     }
 
     private Vector2 Screen(ScenePoint p) => new(
@@ -775,6 +787,7 @@ public sealed class CadCanvas : UserControl
         _scale = Math.Clamp(_scale * factor, 1e-7, 1e7);
         var after = World(x, y);
         _centerX += before.X - after.X; _centerY += before.Y - after.Y;
+        _autoFit = false;
         InvalidateScene(true);
         NotifyViewport();
     }
@@ -793,7 +806,7 @@ public sealed class CadCanvas : UserControl
     {
         var p = e.GetCurrentPoint(_canvas).Position;
         if (_dragging)
-        { _centerX -= (p.X - _lastPointer.X) / _scale; _centerY += (p.Y - _lastPointer.Y) / _scale; _lastPointer = p; InvalidateScene(true); }
+        { _autoFit = false; _centerX -= (p.X - _lastPointer.X) / _scale; _centerY += (p.Y - _lastPointer.Y) / _scale; _lastPointer = p; InvalidateScene(true); }
         CoordinateChanged?.Invoke(this, World(p.X, p.Y));
     }
     private void Released(object sender, PointerRoutedEventArgs e)
@@ -889,6 +902,7 @@ public sealed class CadCanvas : UserControl
         {
             case VirtualKey.F:
                 FitToContent();
+                AutoFitReset?.Invoke(this, EventArgs.Empty);
                 e.Handled = true;
                 return;
             case VirtualKey.Add:
@@ -917,6 +931,7 @@ public sealed class CadCanvas : UserControl
             default:
                 return;
         }
+        _autoFit = false;
         InvalidateScene(true);
         NotifyViewport();
         e.Handled = true;
