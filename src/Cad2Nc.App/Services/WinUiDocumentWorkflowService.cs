@@ -102,7 +102,13 @@ internal sealed class WinUiDocumentWorkflowService(
                 if (!ReferenceEquals(document, Session.Document)) return false;
                 if (nc) await Session.ExportNcAsync(path);
                 else await Session.SaveTaskAsync(path);
-                viewModel.ShowNotice(nc ? "NC 已导出" : "任务已保存", path, NoticeSeverity.Success, "打开文件夹", "dir:" + Path.GetDirectoryName(path)!);
+                viewModel.ShowNotice(
+                    nc ? "NC 已导出" : "任务已保存",
+                    FormatFileNoticeMessage(path),
+                    NoticeSeverity.Success,
+                    "打开文件夹",
+                    "dir:" + Path.GetDirectoryName(path)!,
+                    toolTip: path);
                 return true;
             }
         }
@@ -198,7 +204,13 @@ internal sealed class WinUiDocumentWorkflowService(
                 if (decision != ContentDialogResult.Primary || Gate.IsClosingApproved) return;
             }
             path = await Task.Run(() => ParameterConfigurationStorage.Save(path, name, config));
-            viewModel.ShowNotice("参数配置已导出", path, NoticeSeverity.Success, "打开文件夹", "dir:" + Path.GetDirectoryName(path)!);
+            viewModel.ShowNotice(
+                "参数配置已导出",
+                FormatFileNoticeMessage(path),
+                NoticeSeverity.Success,
+                "打开文件夹",
+                "dir:" + Path.GetDirectoryName(path)!,
+                toolTip: path);
             return;
         }
     }
@@ -277,7 +289,20 @@ internal sealed class WinUiDocumentWorkflowService(
             return false;
         }
         var paths = await Session.ExportBatchNcAsync(directory);
-        viewModel.ShowNotice("批量 NC 已导出", string.Join(Environment.NewLine, paths), NoticeSeverity.Success, "打开文件夹", "dir:" + directory);
+        viewModel.ShowNotice(
+            "批量 NC 已导出",
+            $"共导出 {paths.Length} 个文件至 {directory}",
+            NoticeSeverity.Success,
+            "打开文件夹",
+            "dir:" + directory,
+            toolTip: string.Join(Environment.NewLine, paths));
         return true;
+    }
+
+    private static string FormatFileNoticeMessage(string path)
+    {
+        var fileName = Path.GetFileName(path);
+        var directory = Path.GetDirectoryName(path);
+        return string.IsNullOrEmpty(directory) ? fileName : $"{fileName} · {directory}";
     }
 }

@@ -105,7 +105,8 @@ public sealed class WorkbenchViewModelTests : IDisposable
         Assert.Empty(vm.ValidationErrors);
         Assert.NotNull(vm.CurrentNotice);
         Assert.Equal(NoticeSeverity.Success, vm.CurrentNotice!.Severity);
-        Assert.Contains("机床内置参数已应用", vm.StatusBarText);
+        Assert.Equal("机床内置参数已应用", vm.CurrentNotice.Title);
+        Assert.Equal("就绪", vm.StatusBarText);
         Assert.True(vm.GenerateCommand.CanExecute(null));
 
         vm.DismissNoticeCommand.Execute(null);
@@ -398,6 +399,96 @@ public sealed class WorkbenchViewModelTests : IDisposable
         // Editing invalidated the plan, so toolpath order mode resets automatically.
         Assert.False(vm.ShowToolpathOrder);
         Assert.Equal(3, vm.FilteredContours.Count);
+    }
+
+    [Fact]
+    public void RepeatedIdenticalShowNoticeAssignsDistinctIdAndRaisesPropertyChanged()
+    {
+        var (vm, session, _) = CreateVm();
+        using var _ = session;
+        using var __ = vm;
+
+        var noticeChanges = 0;
+        vm.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(WorkbenchViewModel.CurrentNotice))
+                noticeChanges++;
+        };
+
+        vm.ShowNotice("任务已保存", "panel.cad2nc.json · C:\\work", NoticeSeverity.Success, "打开文件夹", "dir:C:\\work", toolTip: "C:\\work\\panel.cad2nc.json");
+        var first = vm.CurrentNotice;
+
+        vm.ShowNotice("任务已保存", "panel.cad2nc.json · C:\\work", NoticeSeverity.Success, "打开文件夹", "dir:C:\\work", toolTip: "C:\\work\\panel.cad2nc.json");
+        var second = vm.CurrentNotice;
+
+        Assert.NotNull(first);
+        Assert.NotNull(second);
+        Assert.True(first!.Id > 0);
+        Assert.True(second!.Id > first.Id);
+        Assert.NotEqual(first, second);
+        Assert.Equal("C:\\work\\panel.cad2nc.json", second.ToolTip);
+        Assert.Equal(2, noticeChanges);
+    }
+
+    [Fact]
+    public void StatusBarTextDoesNotMirrorCurrentNotice()
+    {
+        var (vm, session, _) = CreateVm();
+        using var _ = session;
+        using var __ = vm;
+
+        var statusBarChanges = 0;
+        vm.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(WorkbenchViewModel.StatusBarText))
+                statusBarChanges++;
+        };
+
+        Assert.Equal("就绪", vm.StatusBarText);
+
+        vm.ShowNotice("NC 已导出", "panel.nc · C:\\nc", NoticeSeverity.Success, "打开文件夹", "dir:C:\\nc", toolTip: "C:\\nc\\panel.nc");
+        Assert.NotNull(vm.CurrentNotice);
+        Assert.Equal("就绪", vm.StatusBarText);
+
+        vm.ShowNotice("导出失败", "磁盘已满", NoticeSeverity.Error);
+        Assert.Equal("就绪", vm.StatusBarText);
+
+        vm.DismissNoticeCommand.Execute(null);
+        Assert.Null(vm.CurrentNotice);
+        Assert.Equal("就绪", vm.StatusBarText);
+        Assert.Equal(0, statusBarChanges);
+    }
+
+    [Fact]
+    public void ShowNoticeOnSettingsPageSyncsErrorAndWarningAndClearsOnSuccess()
+    {
+        var (vm, session, _) = CreateVm();
+        using var _ = session;
+        using var __ = vm;
+
+        // Notices on Workbench page must not mutate SettingsErrorText.
+        Assert.Equal(AppPage.Workbench, vm.ActivePage);
+        vm.ShowNotice("导出失败", "无法写入文件", NoticeSeverity.Error);
+        Assert.Equal("", vm.SettingsErrorText);
+        Assert.False(vm.HasSettingsError);
+
+        vm.NavigateCommand.Execute(AppPage.Settings);
+
+        vm.ShowNotice("主题偏好未保存", "设置文件被占用", NoticeSeverity.Warning);
+        Assert.Equal("设置文件被占用", vm.SettingsErrorText);
+        Assert.True(vm.HasSettingsError);
+
+        vm.ShowNotice("启动默认未保存", "拒绝访问", NoticeSeverity.Error);
+        Assert.Equal("拒绝访问", vm.SettingsErrorText);
+        Assert.True(vm.HasSettingsError);
+
+        vm.ShowNotice("提示", "普通提示不清空错误", NoticeSeverity.Info);
+        Assert.Equal("拒绝访问", vm.SettingsErrorText);
+        Assert.True(vm.HasSettingsError);
+
+        vm.ShowNotice("启动默认已保存", "后续新建会话将使用当前加工参数。", NoticeSeverity.Success);
+        Assert.Equal("", vm.SettingsErrorText);
+        Assert.False(vm.HasSettingsError);
     }
 
     private sealed class FakeImporter(CadDocument document) : ICadImporter

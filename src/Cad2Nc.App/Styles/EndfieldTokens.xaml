@@ -104,6 +104,17 @@
     <SolidColorBrush x:Key="EfRapidAmberBrush" Color="#FF7D6B48" />
     <SolidColorBrush x:Key="EfSourceGrayBrush" Color="#FF8F96A3" />
 
+    <!-- Theme-invariant Carbon Ink Floating Toast tokens -->
+    <SolidColorBrush x:Key="EfToastSurfaceBrush" Color="#F2161616" />
+    <SolidColorBrush x:Key="EfToastStrokeBrush" Color="#FF3A3D42" />
+    <SolidColorBrush x:Key="EfToastTitleBrush" Color="#FFEDEDED" />
+    <SolidColorBrush x:Key="EfToastMessageBrush" Color="#FFB0B6C0" />
+    <SolidColorBrush x:Key="EfToastProgressTrackBrush" Color="#26FFFFFF" />
+    <SolidColorBrush x:Key="EfToastSuccessBrush" Color="#FF00FFA2" />
+    <SolidColorBrush x:Key="EfToastInfoBrush" Color="#FF38BDF8" />
+    <SolidColorBrush x:Key="EfToastWarningBrush" Color="#FFFFFA00" />
+    <SolidColorBrush x:Key="EfToastErrorBrush" Color="#FFFF6B5B" />
+
     <!-- =================================================================== -->
     <!-- Theme Dictionaries (Default = Light, Light, Dark)                   -->
     <!-- =================================================================== -->
@@ -301,7 +312,7 @@
             <SolidColorBrush x:Key="InfoBarSuccessSeverityIconForeground" Color="#FF00FFA2" />
             <SolidColorBrush x:Key="InfoBarWarningSeverityIconBackground" Color="#FFFFFA00" />
             <SolidColorBrush x:Key="InfoBarWarningSeverityIconForeground" Color="#FF161616" />
-            <SolidColorBrush x:Key="InfoBarErrorSeverityIconBackground" Color="#FFFFFA00" />
+            <SolidColorBrush x:Key="InfoBarErrorSeverityIconBackground" Color="#FFFF6B5B" />
             <SolidColorBrush x:Key="InfoBarErrorSeverityIconForeground" Color="#FF161616" />
             <SolidColorBrush x:Key="InfoBarBorderBrush" Color="#FF525252" />
 

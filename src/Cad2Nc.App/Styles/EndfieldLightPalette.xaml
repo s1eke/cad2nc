@@ -192,8 +192,8 @@
     <SolidColorBrush x:Key="InfoBarSuccessSeverityIconForeground" Color="#FF00FFA2" />
     <SolidColorBrush x:Key="InfoBarWarningSeverityIconBackground" Color="#FFFFFA00" />
     <SolidColorBrush x:Key="InfoBarWarningSeverityIconForeground" Color="#FF161616" />
-    <SolidColorBrush x:Key="InfoBarErrorSeverityIconBackground" Color="#FFFFFA00" />
-    <SolidColorBrush x:Key="InfoBarErrorSeverityIconForeground" Color="#FF161616" />
+    <SolidColorBrush x:Key="InfoBarErrorSeverityIconBackground" Color="#FFB3261E" />
+    <SolidColorBrush x:Key="InfoBarErrorSeverityIconForeground" Color="#FFFFFFFF" />
     <SolidColorBrush x:Key="InfoBarBorderBrush" Color="#FF161616" />
 
     <SolidColorBrush x:Key="ScrollBarTrackFill" Color="#FFEAEAE6" />

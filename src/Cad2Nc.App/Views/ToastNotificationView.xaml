@@ -1,0 +1,161 @@
+<UserControl
+    x:Class="Cad2Nc.App.Views.ToastNotificationView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Cad2Nc.App.Controls"
+    RequestedTheme="Dark"
+    HorizontalAlignment="Center"
+    VerticalAlignment="Top"
+    Visibility="Collapsed"
+    IsHitTestVisible="False">
+
+    <Grid
+        x:Name="ToastRoot"
+        MinWidth="280"
+        MaxWidth="460"
+        Opacity="0"
+        PointerEntered="ToastRoot_PointerEntered"
+        PointerExited="ToastRoot_PointerExited">
+        <Grid.RenderTransform>
+            <TranslateTransform x:Name="CardTranslate" Y="-12" />
+        </Grid.RenderTransform>
+
+        <!-- Chamfer-matched elevation shadow plate -->
+        <controls:ChamferBorder
+            Margin="0,3,0,0"
+            CutSize="6"
+            ClipContent="False"
+            Fill="#52000000"
+            StrokeThickness="0"
+            IsHitTestVisible="False" />
+
+        <!-- Carbon Ink floating toast card -->
+        <controls:ChamferBorder
+            x:Name="ToastCard"
+            Margin="0,0,0,3"
+            CutSize="6"
+            Fill="{StaticResource EfToastSurfaceBrush}"
+            Stroke="{StaticResource EfToastStrokeBrush}"
+            StrokeThickness="1"
+            Padding="0"
+            HorizontalContentAlignment="Stretch"
+            VerticalContentAlignment="Stretch"
+            AutomationProperties.AutomationId="Notice"
+            AutomationProperties.AccessibilityView="Content"
+            AutomationProperties.LiveSetting="Polite">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="4" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Left 4px vertical semantic accent bar -->
+                    <Border
+                        x:Name="AccentBar"
+                        Grid.Column="0"
+                        Background="{StaticResource EfToastInfoBrush}"
+                        IsHitTestVisible="False" />
+
+                    <!-- Crisp severity icon badge -->
+                    <Border
+                        x:Name="IconBadge"
+                        Grid.Column="1"
+                        Width="22"
+                        Height="22"
+                        Margin="10,9,0,9"
+                        VerticalAlignment="Center"
+                        CornerRadius="0"
+                        BorderThickness="1"
+                        Background="#1F38BDF8"
+                        BorderBrush="#4D38BDF8"
+                        IsHitTestVisible="False">
+                        <FontIcon
+                            x:Name="SeverityIcon"
+                            Glyph="&#xE946;"
+                            FontSize="12"
+                            Foreground="{StaticResource EfToastInfoBrush}"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center" />
+                    </Border>
+
+                    <!-- Title & Message -->
+                    <StackPanel
+                        x:Name="TextHost"
+                        Grid.Column="2"
+                        Margin="10,8,8,8"
+                        Spacing="2"
+                        VerticalAlignment="Center">
+                        <TextBlock
+                            x:Name="TitleText"
+                            FontFamily="{StaticResource EfFontUi}"
+                            FontSize="12.5"
+                            FontWeight="Bold"
+                            Foreground="{StaticResource EfToastTitleBrush}"
+                            MaxLines="1"
+                            TextWrapping="NoWrap"
+                            TextTrimming="CharacterEllipsis" />
+                        <TextBlock
+                            x:Name="MessageText"
+                            FontFamily="{StaticResource EfFontBody}"
+                            FontSize="11.5"
+                            LineHeight="16"
+                            Foreground="{StaticResource EfToastMessageBrush}"
+                            MaxLines="2"
+                            TextWrapping="WrapWholeWords"
+                            TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+
+                    <!-- Right-side compact action & close controls -->
+                    <StackPanel
+                        Grid.Column="3"
+                        Orientation="Horizontal"
+                        Spacing="6"
+                        Margin="0,8,10,8"
+                        VerticalAlignment="Center">
+                        <Button
+                            x:Name="ActionButton"
+                            Visibility="Collapsed"
+                            Click="ActionButton_Click"
+                            Style="{StaticResource EfToastActionButtonStyle}"
+                            AutomationProperties.AutomationId="NoticeActionButton" />
+                        <Button
+                            x:Name="CloseButton"
+                            Click="CloseButton_Click"
+                            Style="{StaticResource EfToastCloseButtonStyle}"
+                            ToolTipService.ToolTip="关闭提示"
+                            AutomationProperties.AutomationId="NoticeCloseButton"
+                            AutomationProperties.Name="关闭提示">
+                            <FontIcon Glyph="&#xE711;" FontSize="10" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Bottom 2px auto-dismiss countdown bar (hidden for Error) -->
+                <Grid
+                    x:Name="CountdownHost"
+                    Grid.Row="1"
+                    Height="2"
+                    Background="{StaticResource EfToastProgressTrackBrush}"
+                    IsHitTestVisible="False">
+                    <Rectangle
+                        x:Name="CountdownBar"
+                        HorizontalAlignment="Stretch"
+                        Fill="{StaticResource EfToastInfoBrush}"
+                        RenderTransformOrigin="0,0.5">
+                        <Rectangle.RenderTransform>
+                            <ScaleTransform x:Name="CountdownScale" ScaleX="1" />
+                        </Rectangle.RenderTransform>
+                    </Rectangle>
+                </Grid>
+            </Grid>
+        </controls:ChamferBorder>
+    </Grid>
+</UserControl>

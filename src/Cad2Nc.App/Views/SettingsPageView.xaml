@@ -52,14 +52,45 @@
                                     Style="{StaticResource InspectionNeutral}" />
                             </StackPanel>
 
-                            <TextBlock
-                                x:Name="SettingsError"
-                                Text="{x:Bind ViewModel.SettingsErrorText, Mode=OneWay}"
+                            <Border
+                                x:Name="SettingsErrorCard"
                                 Visibility="{x:Bind ViewModel.HasSettingsError, Mode=OneWay}"
-                                TextWrapping="Wrap"
-                                Style="{StaticResource InspectionError}"
-                                AutomationProperties.AutomationId="SettingsError"
-                                AutomationProperties.LiveSetting="Polite" />
+                                Background="{ThemeResource EfPaperBrush}"
+                                BorderBrush="{ThemeResource EfRuleStrongBrush}"
+                                BorderThickness="1"
+                                CornerRadius="0">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="4" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Background="{ThemeResource EfDangerBrush}" />
+                                    <Grid Grid.Column="1" Padding="10,8" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon
+                                            Glyph="&#xEA39;"
+                                            FontSize="13"
+                                            Foreground="{ThemeResource EfDangerBrush}"
+                                            VerticalAlignment="Top"
+                                            Margin="0,2,0,0"
+                                            IsHitTestVisible="False" />
+                                        <TextBlock
+                                            x:Name="SettingsError"
+                                            Grid.Column="1"
+                                            Text="{x:Bind ViewModel.SettingsErrorText, Mode=OneWay}"
+                                            TextWrapping="Wrap"
+                                            FontFamily="{StaticResource EfFontUi}"
+                                            FontSize="12.5"
+                                            FontWeight="SemiBold"
+                                            Foreground="{ThemeResource EfInkBrush}"
+                                            AutomationProperties.AutomationId="SettingsError"
+                                            AutomationProperties.LiveSetting="Polite" />
+                                    </Grid>
+                                </Grid>
+                            </Border>
 
                             <!-- Card 01: 外观 -->
                             <Border Style="{StaticResource EfSettingsCardStyle}" CornerRadius="0">

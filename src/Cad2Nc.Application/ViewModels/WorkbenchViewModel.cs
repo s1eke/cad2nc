@@ -26,6 +26,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     private string diagnosticCacheKey = "";
     private bool returnedFromToolpathOrder;
     private ConversionConfig configurationBaseline;
+    private long noticeSequence;
     private bool disposed;
 
     [ObservableProperty] private AppPage activePage = AppPage.Workbench;
@@ -105,13 +106,11 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
             : Path.GetFileNameWithoutExtension(Session.TaskPath))
           + (Session.IsDirty ? " │ 未保存" : ""));
 
-    /// <summary>Structured status text driven by notices and lifecycle phase rather than Chinese prefix matching.</summary>
+    /// <summary>Structured status text driven by workbench lifecycle phase.</summary>
     public string StatusBarText
     {
         get
         {
-            if (CurrentNotice is { } notice)
-                return string.IsNullOrWhiteSpace(notice.Message) ? notice.Title : $"{notice.Title}：{notice.Message}";
             if (Session.IsBusy)
                 return UiState.ResultText;
             if (Session.GenerationOutcome is GenerationOutcome.Failed or GenerationOutcome.Canceled)
@@ -527,12 +526,13 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     }
 
     // Notice management
-    public void ShowNotice(string title, string message, NoticeSeverity severity, string? actionLabel = null, string? actionTarget = null)
+    public void ShowNotice(string title, string message, NoticeSeverity severity, string? actionLabel = null, string? actionTarget = null, string? toolTip = null)
     {
-        CurrentNotice = new TransientNotice(title, message, severity, actionLabel, actionTarget);
+        var nextId = Interlocked.Increment(ref noticeSequence);
+        CurrentNotice = new TransientNotice(title, message, severity, actionLabel, actionTarget, toolTip, nextId);
         if (ActivePage == AppPage.Settings)
         {
-            if (severity == NoticeSeverity.Error) ReportSettingsError(message);
+            if (severity is NoticeSeverity.Error or NoticeSeverity.Warning) ReportSettingsError(message);
             else if (severity == NoticeSeverity.Success) ClearSettingsError();
         }
     }
@@ -985,7 +985,6 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     }
     partial void OnContourSearchTextChanged(string value) => ApplyContourFilter();
     partial void OnSelectedLayerFilterChanged(string value) => ApplyContourFilter();
-    partial void OnCurrentNoticeChanged(TransientNotice? value) => OnPropertyChanged(nameof(StatusBarText));
     partial void OnSettingsErrorTextChanged(string value) => OnPropertyChanged(nameof(HasSettingsError));
     partial void OnFollowToolOffsetChanged(bool value)
     {

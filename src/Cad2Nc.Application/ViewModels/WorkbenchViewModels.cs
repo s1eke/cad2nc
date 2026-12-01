@@ -13,7 +13,9 @@ public sealed record TransientNotice(
     string Message,
     NoticeSeverity Severity,
     string? ActionLabel = null,
-    string? ActionTarget = null);
+    string? ActionTarget = null,
+    string? ToolTip = null,
+    long Id = 0);
 
 /// <summary>Grouped diagnostic entry displayed in the diagnostics drawer and inspection summary.</summary>
 public sealed record DiagnosticGroupItem(

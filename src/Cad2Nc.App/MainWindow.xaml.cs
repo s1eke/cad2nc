@@ -61,6 +61,7 @@ public sealed partial class MainWindow : Window
         ApplyLayout();
         SyncCanvasScene(fit: false);
         SyncPlaybackProgramToCanvas();
+        SyncNoticeBar();
     }
 
     private static UserStore CreateUserStore()
@@ -130,6 +131,9 @@ public sealed partial class MainWindow : Window
         SettingsPage.ExportConfigRequested += (_, _) => _ = RunGuardedAsync(_workflow.ExportConfigAsync, "配置未导出");
         SettingsPage.SaveStartupRequested += (_, _) => { CommitPendingInputs(); ViewModel.ClearSettingsError(); if (ViewModel.SaveStartupConfigCommand.CanExecute(null)) ViewModel.SaveStartupConfigCommand.Execute(null); };
         SettingsPage.ResetDefaultsRequested += (_, _) => { ViewModel.ClearSettingsError(); if (ViewModel.RestoreDefaultsCommand.CanExecute(null)) ViewModel.RestoreDefaultsCommand.Execute(null); };
+
+        NoticeToast.ActionClicked += (_, target) => _ = HandleNoticeActionAsync(target);
+        NoticeToast.DismissRequested += (_, _) => ViewModel.DismissNoticeCommand.Execute(null);
     }
 
     private void WireEventsAndAccelerators()
@@ -167,6 +171,7 @@ public sealed partial class MainWindow : Window
         Activated += (_, args) => { if (args.WindowActivationState == WindowActivationState.Deactivated) DropHighlight.Visibility = Visibility.Collapsed; };
         Closed += (_, _) =>
         {
+            NoticeToast.Dispose();
             ResultsDrawer.StopPlaybackTimer();
             _printing.Dispose();
             ViewModel.Dispose();
@@ -511,38 +516,7 @@ public sealed partial class MainWindow : Window
         });
     }
 
-    private void SyncNoticeBar()
-    {
-        var notice = ViewModel.CurrentNotice;
-        if (notice is null) { Notice.IsOpen = false; Notice.ActionButton = null; return; }
-        Notice.Title = notice.Title;
-        Notice.Message = notice.Message;
-        Notice.Severity = notice.Severity switch
-        {
-            NoticeSeverity.Success => InfoBarSeverity.Success,
-            NoticeSeverity.Warning => InfoBarSeverity.Warning,
-            NoticeSeverity.Error => InfoBarSeverity.Error,
-            _ => InfoBarSeverity.Informational
-        };
-        if (!string.IsNullOrWhiteSpace(notice.ActionLabel) && !string.IsNullOrWhiteSpace(notice.ActionTarget))
-        {
-            var button = new Button { Content = notice.ActionLabel };
-            var target = notice.ActionTarget;
-            button.Click += (_, _) => _ = HandleNoticeActionAsync(target);
-            Notice.ActionButton = button;
-        }
-        else
-        {
-            Notice.ActionButton = null;
-        }
-        Notice.IsOpen = true;
-    }
-
-    private void Notice_Closed(InfoBar sender, InfoBarClosedEventArgs args)
-    {
-        if (args.Reason == InfoBarCloseReason.CloseButton)
-            ViewModel.DismissNoticeCommand.Execute(null);
-    }
+    private void SyncNoticeBar() => NoticeToast.Show(ViewModel.CurrentNotice);
 
     private async Task HandleNoticeActionAsync(string target)
     {
