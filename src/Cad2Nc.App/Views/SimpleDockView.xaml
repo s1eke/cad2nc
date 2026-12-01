@@ -268,7 +268,7 @@
                                                             Height="28"
                                                             VerticalAlignment="Center"
                                                             IsHitTestVisible="False" />
-                                                        <StackPanel Grid.Column="2" Spacing="1" VerticalAlignment="Center">
+                                                        <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
                                                             <Grid ColumnSpacing="4">
                                                                 <Grid.ColumnDefinitions>
                                                                     <ColumnDefinition Width="*" />
@@ -281,15 +281,18 @@
                                                                     TextTrimming="CharacterEllipsis" />
                                                                 <Border
                                                                     Grid.Column="1"
+                                                                    VerticalAlignment="Center"
                                                                     Background="{ThemeResource EfChipBrush}"
                                                                     BorderBrush="{ThemeResource EfRuleBrush}"
                                                                     BorderThickness="1"
                                                                     CornerRadius="0"
-                                                                    Padding="4,0">
+                                                                    Padding="4,1">
                                                                     <TextBlock
                                                                         Text="{x:Bind Side, Mode=OneWay, Converter={StaticResource CutSideLabelConverter}}"
                                                                         Style="{StaticResource EfMicroMetaStyle}"
-                                                                        FontSize="10" />
+                                                                        FontSize="10"
+                                                                        LineHeight="0"
+                                                                        VerticalAlignment="Center" />
                                                                 </Border>
                                                             </Grid>
                                                             <Grid ColumnSpacing="4">

@@ -149,14 +149,17 @@
                                             TextTrimming="CharacterEllipsis" />
                                         <Border
                                             Grid.Column="1"
+                                            VerticalAlignment="Center"
                                             Background="{ThemeResource EfChipBrush}"
                                             BorderBrush="{ThemeResource EfRuleBrush}"
                                             BorderThickness="1"
                                             CornerRadius="0"
-                                            Padding="4,0">
+                                            Padding="4,1">
                                             <TextBlock
                                                 Text="{x:Bind Side, Mode=OneWay, Converter={StaticResource CutSideLabelConverter}}"
-                                                Style="{StaticResource EfMicroMetaStyle}" />
+                                                Style="{StaticResource EfMicroMetaStyle}"
+                                                LineHeight="0"
+                                                VerticalAlignment="Center" />
                                         </Border>
                                     </Grid>
                                     <TextBlock

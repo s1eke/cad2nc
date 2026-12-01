@@ -69,17 +69,34 @@ public sealed class ContourThumbnail : UserControl
     public ContourThumbnail()
     {
         Width = Height = ContourThumbnailGeometry.Size;
+        HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        VerticalContentAlignment = VerticalAlignment.Stretch;
         IsTabStop = false;
         IsHitTestVisible = false;
 
-        var root = new Grid
+        var shapeHost = new Grid
         {
             Width = ContourThumbnailGeometry.Size,
             Height = ContourThumbnailGeometry.Size,
             IsHitTestVisible = false
         };
+        shapeHost.Children.Add(_shape);
+
+        var viewbox = new Viewbox
+        {
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            IsHitTestVisible = false,
+            Child = shapeHost
+        };
+
+        var root = new Grid
+        {
+            IsHitTestVisible = false
+        };
         root.Children.Add(_frame);
-        root.Children.Add(_shape);
+        root.Children.Add(viewbox);
         Content = root;
 
         ActualThemeChanged += (_, _) => ApplyPalette();
