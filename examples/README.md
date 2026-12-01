@@ -1,10 +1,10 @@
 # 示例与复现
 
-## 当前 2.9.0 示例
+## 当前 2.9.1 示例
 
 输入：[lnc_sheet_mm.dxf](../tests/fixtures/lnc_sheet_mm.dxf)。这是仓库内的合成测试图纸，母板 1220 × 2440 mm，原点 `(1000, 2000)`，包含两个加工轮廓。
 
-输出：[NC](lnc_sheet_mm-2.9.0.nc) · [摘要](lnc_sheet_mm-2.9.0.json)。默认留皮为 0，关闭分层，只有最终 `Z-0.10` 一个深度层；稳定优先不自动增加深度层。该最小 DXF 的兼容提示已在测试中核对，生成命令显式接受这些提示。
+输出：[NC](lnc_sheet_mm-2.9.1.nc) · [摘要](lnc_sheet_mm-2.9.1.json)。默认留皮为 0，关闭分层，只有最终 `Z-0.10` 一个深度层；稳定优先不自动增加深度层。该最小 DXF 的兼容提示已在测试中核对，生成命令显式接受这些提示。
 
 在仓库根目录完成 `./build.ps1` 后运行：
 
@@ -23,6 +23,7 @@ dotnet run --project src/Cad2Nc.Cli -c Release -- --convert tests/fixtures/lnc_s
 
 ## 历史合成示例
 
+- 2.9.0 的 [NC](lnc_sheet_mm-2.9.0.nc) 和 [摘要](lnc_sheet_mm-2.9.0.json)
 - 2.8.0 的 [NC](lnc_sheet_mm-2.8.0.nc) 和 [摘要](lnc_sheet_mm-2.8.0.json)
 - 2.7.0 的 [NC](lnc_sheet_mm-2.7.0.nc) 和 [摘要](lnc_sheet_mm-2.7.0.json)
 - 2.6.4 的 [NC](lnc_sheet_mm-2.6.4.nc) 和 [摘要](lnc_sheet_mm-2.6.4.json)

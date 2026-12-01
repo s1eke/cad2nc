@@ -2,11 +2,11 @@
 
 中文 Windows 数控开料加工工作台（C# / .NET 10 / WinUI 3）。读取 DWG / DXF，自动识别标准母板与零件内孔，实时预览成品边、刀心轨迹与二维回放，导出宝元 LNC 或通用 Fanuc NC 程序及母板热敏标签；同时支持只读打开已有 NC 文件查看源码与二维轨迹。
 
-![CAD2NC 2.9.0 简单模式工作台](docs/images/workbench-simple.png)
+![CAD2NC 2.9.1 简单模式工作台](docs/images/workbench-simple.png)
 
 > 更多界面截图：[高级模式（浅色）](docs/images/workbench-single-page.png) · [高级模式（深色 + NC 代码）](docs/images/workbench-dark.png) · [只读 NC 并排阅读](docs/images/nc-reader.png) · [旧结果待更新](docs/images/stale-result.png) · [窄屏布局](docs/images/workbench-compact.png) · [设置页](docs/images/settings-page.png)
 
-## 核心特性（2.9.0）
+## 核心特性（2.9.1）
 
 - **默认简单模式 + 高级模式一键切换**：默认以三步引导右侧栏（`01 图纸与轮廓` → `02 核心加工参数` → `03 一键生成 / 导出 / 打印标签`）配合超大实时预览画布快速完成开料；右下角可随时切换到完整三栏「高级模式」（含全部机床参数、搜索/筛选与批量轮廓工具）。
 - **终末地工业风格界面与双主题**：浅色纸面与深色碳黑双主题即时切换，顶部浮动 Toast 通知不挤压画布，支持自适应视口缩放与底部图例层开关。
