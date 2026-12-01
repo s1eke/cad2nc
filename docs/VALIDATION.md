@@ -1,6 +1,20 @@
 # CAD2NC 验证记录
 
-## 2.7.0 统一版本与发布验证（2026-10-18）
+## 2.9.0 模块化 MVVM 重构与界面细节修复（2026-12-01）
+
+唯一维护的版本值为 `Directory.Build.props` 的 `Version=2.9.0`（程序集与文件版本自动派生为 `2.9.0.0`）。本版完成 Core、Application 与 WinUI 3 App 三层模块化及 MVVM 重构，将顶部 InfoBar 替换为终末地风格浮动 Toast 通知，优化画布自动适应视口（为底部悬浮图例栏和 G54 原点留白）并将结果抽屉默认展开比例调整为 23%，同时修复简易模式轮廓缩略图在 28×28 / 32×32 尺寸下的裁切及“外侧 / 内侧”标签顶部贴边裁切问题。
+
+- **本地构建与打包**：`Cad2Nc.App` (`Release` / `win-x64` 自包含) 与 `Cad2Nc.Cli` 编译通过（0 警告、0 错误），确认 `CAD2NC.dll` 产品版本为 `2.9.0`；通过固定版本 Inno Setup 7.1.0 编译 `dist/CAD2NC-Setup-2.9.0-x64.exe` 并生成 `.sha256` 校验文件。
+- **转换与公开示例复现**：发布产物 `dist/CAD2NC/CAD2NC.exe` 与 `Cad2Nc.Cli` 均完成 `tests/fixtures/lnc_sheet_mm.dxf` 的 CLI 转换自检（退出码 0，输出版本 `2.9.0`，生成 2 条刀路，NC 内容与 2.8.0 基线逐字节一致，摘要字段已同步更新至 `examples/lnc_sheet_mm-2.9.0.nc` 与 `.json`）。
+- **远端 CI 与发布**：提交 `fe67f67` 与附注标签 `v2.9.0` 已推送至 GitHub，由托管 Windows runner 执行完整锁定还原、全量单元测试回归、示例复现校验、官方 NuGet 依赖审计及 GitHub Release 自动发布；结果见 [仓库 Actions](https://github.com/s1eke/cad2nc/actions)。
+- **最新 2.9.0 实机界面截图**：由 `dist/CAD2NC/CAD2NC.exe`（2.9.0，125% DPI，隔离配置目录）实机捕获并逐张人工复核，包括 [简单模式主界面](images/workbench-simple.png)、[高级模式（浅色）](images/workbench-single-page.png)、[高级模式（深色 + NC 代码）](images/workbench-dark.png)、[只读 NC 并排阅读](images/nc-reader.png)、[旧结果待更新](images/stale-result.png)、[窄屏布局](images/workbench-compact.png) 和 [设置页](images/settings-page.png)。
+- **未覆盖边界**：本记录不代替独立无开发环境 Windows 10/11 机器上的安装/升级/卸载验收或实际机床空运行与试切。
+
+## 2.8.0 终末地界面重构、简单模式与导入加固（2026-11-30）
+
+`v2.8.0`（`cd681e4`）引入终末地工业风格双主题与新 CNC 几何图标，默认切换为三步引导的简单模式工作台并保留高级模式一键切换；强化大坐标端点缝合、微毛刺过滤、同层重合边去重及按连通分量隔离交叉/分支异常，扩展 5 种标准母板自动识别，并自动将零件内部闭合开口（圆孔、矩形孔、拱形开口）设为内侧加工。完整构建与审计由 GitHub Actions 执行。
+
+## 2.7.0 统一版本与发布验证（2026-10-18，历史基线）
 
 唯一维护的版本值为 `Directory.Build.props` 的 `Version=2.7.0`，程序集和文件版本派生为 `2.7.0.0`，原生应用清单从模板在构建目录生成。完整本地构建通过 **626 项软件测试**；从最终发布 EXE 提取的 RT_MANIFEST 以及 EXE/DLL 的文件版本、产品版本和程序集版本均通过检查，保留 `asInvoker`。安装包静态校验、许可归档及 2.7.0 合成示例复现通过。
 
