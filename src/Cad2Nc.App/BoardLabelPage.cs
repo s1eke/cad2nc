@@ -20,8 +20,8 @@ internal static class BoardLabelPage
     // Border (2) + Padding (10) leaves 214.77 × 139.18 DIP inner area.
     // Middle grid has ColumnSpacing 4×2 = 8 DIP, leaving 206.77 DIP across 3 columns:
     // Col 0 (66) + Col 1 (1* ≈ 76.77) + Col 2 (64) = 206.77 DIP.
-    private const double WidthDip = 60 / 25.4 * 96;
-    private const double HeightDip = 40 / 25.4 * 96;
+    private const double WidthDip = BoardLabelLayout.LabelWidth;
+    private const double HeightDip = BoardLabelLayout.LabelHeight;
     private const double IdentityColumnWidth = 66;
     private const double QrColumnWidth = 64;
     private const double DiagramWidth = 74;

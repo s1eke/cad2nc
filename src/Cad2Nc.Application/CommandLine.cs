@@ -204,6 +204,9 @@ public static class CommandLine
                     applicationVersion);
             }
 
+            payload["import_summary"] = result.Summary;
+            payload["assumed_millimetres"] = result.RequiresUnitsConfirmation;
+            payload["accepted_import_diagnostics"] = result.RequiresDiagnosticsConfirmation;
             var json = JsonSerializer.Serialize(payload, TaskStorage.JsonOptions);
             if (summary is not null) AtomicFile.WriteText(summary, json + "\n", new UTF8Encoding(false));
             await output.WriteLineAsync(json);
@@ -236,6 +239,7 @@ public static class CommandLine
             ["cut_sides"] = selection.Where(p => p.Value.Included)
                 .ToDictionary(p => p.Key, p => p.Value.Side == CutSide.Inside ? "INSIDE" : "OUTSIDE"),
             ["outer_candidates"] = document.Contours.Where(c => c.IsOuterCandidate).Select(c => c.Id),
+            ["request_fingerprint"] = plan.Fingerprint,
             ["toolpaths"] = plan.Toolpaths.Length,
             ["origin"] = new[] { plan.Origin.X, plan.Origin.Y },
             ["stats"] = plan.Stats
@@ -263,6 +267,7 @@ public static class CommandLine
             ["programs"] = batch.Programs.Select((p, index) => new
             {
                 sheet_contour = p.SheetContourId,
+                request_fingerprint = p.Result.Fingerprint,
                 output = outputs[index],
                 toolpaths = p.Plan.Toolpaths.Length,
                 origin = new[] { p.Plan.Origin.X, p.Plan.Origin.Y },

@@ -1,5 +1,7 @@
 using Cad2Nc.Application;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Printing;
 using Windows.Graphics.Printing;
 
@@ -27,7 +29,7 @@ internal sealed class WindowsBoardLabelPrinter : IBoardLabelPrinter
     private PrintTask? _activeTask;
     private TaskCompletionSource<PrintTaskCompletion>? _completionSource;
     private TaskCompletionSource<bool>? _taskCreatedSource;
-    private readonly List<UIElement> _pages = [];
+    private readonly List<Canvas> _pages = [];
     private IReadOnlyList<BoardLabelInfo> _labels = [];
     private bool _inProgress;
 
@@ -41,11 +43,13 @@ internal sealed class WindowsBoardLabelPrinter : IBoardLabelPrinter
         _inProgress = true;
         try
         {
-            var pages = new List<UIElement>(labels.Count);
+            var pages = new List<Canvas>(labels.Count);
             foreach (var label in labels)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                pages.Add(await BoardLabelPage.CreateAsync(label));
+                var page = new Canvas();
+                page.Children.Add(new Viewbox { Child = await BoardLabelPage.CreateAsync(label), Stretch = Stretch.Uniform });
+                pages.Add(page);
             }
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -183,8 +187,32 @@ internal sealed class WindowsBoardLabelPrinter : IBoardLabelPrinter
 
     private void Paginate(object sender, PaginateEventArgs e)
     {
-        if (sender is PrintDocument document)
+        if (sender is not PrintDocument document) return;
+        try
+        {
+            var description = e.PrintTaskOptions.GetPageDescription(0);
+            var size = description.PageSize;
+            var area = description.ImageableRect;
+            var layout = BoardLabelLayout.Fit(size.Width, size.Height, area.X, area.Y, area.Width, area.Height);
+            foreach (var page in _pages)
+            {
+                page.Width = size.Width;
+                page.Height = size.Height;
+                var label = (Viewbox)page.Children[0];
+                label.Width = layout.Width;
+                label.Height = layout.Height;
+                Canvas.SetLeft(label, layout.X);
+                Canvas.SetTop(label, layout.Y);
+                page.Measure(size);
+                page.Arrange(new Windows.Foundation.Rect(0, 0, size.Width, size.Height));
+            }
             document.SetPreviewPageCount(_pages.Count, PreviewPageCountType.Final);
+        }
+        catch (Exception error)
+        {
+            document.SetPreviewPageCount(0, PreviewPageCountType.Final);
+            _completionSource?.TrySetException(error);
+        }
     }
 
     private void GetPreviewPage(object sender, GetPreviewPageEventArgs e)

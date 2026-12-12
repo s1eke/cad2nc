@@ -14,7 +14,7 @@ internal static class ContourClassifier
     public static ImmutableArray<Contour> ClassifyContours(
         List<CadGeometryExtractor.RingRecord> records,
         ImportOptions options,
-        CancellationToken token)
+        CancellationToken token, List<SheetMatch>? matches = null)
     {
         var polygons = records.Select(r => r.Polygon).ToArray();
         var prepared = polygons.Select(PreparedGeometryFactory.Prepare).ToArray();
@@ -57,12 +57,15 @@ internal static class ContourClassifier
             var rectangularity = polygon.Area / (envelope.Width * envelope.Height);
             var contour = new Contour($"C{i + 1:0000}", records[i].Layer, polygon,
                 !nested && directChildren[i] >= 2 && rectangularity >= .95, records[i].Types);
+            if (contour.IsOuterCandidate && SheetGeometry.IsSheetRectangle(contour))
+                matches?.Add(new(contour.Id, "enclosing_rectangle"));
             // Recognize each independent standard sheet, including one-part and
             // empty sheets beside a board already found by the heuristic.
             if (!nested && !contour.IsOuterCandidate &&
-                SheetGeometry.MatchesDefaultSheetSize(contour.Bounds, options.TolerantRecovery ? 0.1 : 0.01) &&
+                SheetGeometry.MatchesDefaultSheetSize(contour.Bounds, options.SheetSizeToleranceMm) &&
                 SheetGeometry.IsSheetRectangle(contour))
             {
+                matches?.Add(new(contour.Id, "standard_size"));
                 contour = new(contour.Id, contour.Layer, contour.Geometry, true, contour.SourceEntityTypes);
             }
             result.Add(contour);

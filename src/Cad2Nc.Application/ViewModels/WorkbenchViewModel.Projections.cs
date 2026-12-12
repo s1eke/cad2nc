@@ -352,6 +352,7 @@ public sealed partial class WorkbenchViewModel
             if (Session.IsBusy) return "正在处理中，请稍候…";
             if (!HasDocument) return "打开图纸后一键生成刀路";
             if (ValidationErrors.Count > 0) return $"{ValidationErrors.Count} 项参数有误，请修正";
+            if (Session.CapacityError is { } limit) return limit;
             if (IncludedContourCount == 0) return "请至少勾选 1 个参与加工的轮廓";
             if (Session.HasStalePlan) return "参数或轮廓已变化 │ 请重新生成刀路";
             if (Session.CanExport && Session.IsBatchMode && Session.BatchResult is { } batch)
@@ -392,11 +393,33 @@ public sealed partial class WorkbenchViewModel
     public string SimplePreviewNcLabel => IsResultsDrawerOpen ? "收起结果" : "查看结果 / NC";
 
     // Results summary & range projections
+    public bool IsOverCapacity => Session.CapacityError is not null;
+    public string CapacityText => Session.CapacityError ?? string.Join("  ·  ", Session.BoardCounts.Select(b => b.Description));
+
+    public string ImportSummaryText
+    {
+        get
+        {
+            if (Session.ImportSummary is not { } import) return "";
+            var mode = import.Policy == "interactive" ? "交互容错" : "严格读取";
+            var units = import.SourceUnitCode == 0 ? "未声明单位，按毫米读取" :
+                $"{import.SourceUnits} × {import.MillimetresPerUnit:G12} → mm";
+            var boards = import.Sheets.Length == 0 ? "未识别母板" :
+                string.Join("、", import.Sheets.Take(6).Select(sheet =>
+                    $"{sheet.Id}（{(sheet.Reason == "standard_size" ? "标准尺寸" : "矩形包含多个轮廓")}）")) +
+                (import.Sheets.Length > 6 ? $" 等 {import.Sheets.Length} 块" : "");
+            var counts = import.DiagnosticCounts;
+            var merged = counts.GetValueOrDefault("geometry.duplicate_contour") + counts.GetValueOrDefault("geometry.cross_layer_duplicate");
+            return $"导入 · {mode}  │  {units}  │  标准板尺寸容差 {import.SheetSizeToleranceMm:0.##} mm\n" +
+                $"{boards}\n忽略实体 {counts.GetValueOrDefault("geometry.ignored")}  ·  合并重复轮廓 {merged}  ·  开放线条提示 {counts.GetValueOrDefault("geometry.open_linework")}";
+        }
+    }
+
     public string ResultRangeText
     {
         get
         {
-            if (Session.IsNcDocument) return $"{Session.NcLines.Count} 行 │ 只读";
+            if (Session.IsNcDocument) return $"{Session.NcLines.Count} 行 │ {Session.NcDocument?.EncodingName} │ 只读";
             if (Session.Plan is { } plan)
                 return $"{(Session.HasStalePlan ? "已过期 │ " : "")}刀心范围 {plan.Bounds.Width:0.###} × {plan.Bounds.Height:0.###} mm";
             if (Session.SelectedBatchProgram is { } selectedBatch)
@@ -610,7 +633,7 @@ public sealed partial class WorkbenchViewModel
             nameof(ShowSimpleContourPicker), nameof(SimpleContourToggleArrow), nameof(SimpleParamDigest),
             nameof(SimpleResultStatusText), nameof(SimpleHeroActionLabel), nameof(SimpleHeroActionEnabled),
             nameof(ShowSimpleRegenerate), nameof(SimplePreviewNcLabel),
-            nameof(ResultRangeText), nameof(OriginSummaryText), nameof(PlanSummaryText), nameof(CutOrderSummaryText)
+            nameof(CapacityText), nameof(IsOverCapacity), nameof(ImportSummaryText), nameof(ResultRangeText), nameof(OriginSummaryText), nameof(PlanSummaryText), nameof(CutOrderSummaryText)
         })
         {
             OnPropertyChanged(name);

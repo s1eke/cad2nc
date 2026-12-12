@@ -210,6 +210,22 @@ public sealed class NcDocumentReaderTests : IDisposable
         Assert.Equal(code, document.Code);
     }
 
+    [Theory]
+    [InlineData(65001, "UTF-8 BOM")]
+    [InlineData(1201, "UTF-16 BE")]
+    [InlineData(12000, "UTF-32 LE")]
+    [InlineData(12001, "UTF-32 BE")]
+    public async Task ReportsDetectedBomAndKeepsSourceLineNumbers(int page, string expected)
+    {
+        const string code = "(中文)\r\nG0 X0 Y0 Z0\rG1 X10 F60\n";
+        var path = Path.Combine(directory, "程序.nc");
+        await File.WriteAllTextAsync(path, code, Encoding.GetEncoding(page));
+        var document = await NcDocumentReader.ReadAsync(path);
+        Assert.Equal(expected, document.EncodingName);
+        Assert.Equal(code, document.Code);
+        Assert.Equal(2, Assert.Single(document.Program!.Motions).LineIndex);
+    }
+
     [Fact]
     public async Task ReaderKeepsUnicodePathAndUtf16OrLegacyComments()
     {
@@ -217,12 +233,14 @@ public sealed class NcDocumentReaderTests : IDisposable
         var utf16Path = Path.Combine(directory, "中文 程序.NC");
         await File.WriteAllTextAsync(utf16Path, code, Encoding.Unicode);
         var utf16 = await NcDocumentReader.ReadAsync(utf16Path);
+        Assert.Equal("UTF-16 LE", utf16.EncodingName);
         Assert.Equal(code, utf16.Code); Assert.Equal(utf16Path, utf16.SourcePath);
         Assert.Single(utf16.Program!.Motions);
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         var legacyPath = Path.Combine(directory, "legacy.nc");
         await File.WriteAllBytesAsync(legacyPath, Encoding.GetEncoding("GB18030").GetBytes(code));
         var legacy = await NcDocumentReader.ReadAsync(legacyPath);
+        Assert.Equal("GB18030", legacy.EncodingName);
         Assert.Equal(code, legacy.Code); Assert.Single(legacy.Program!.Motions);
         Assert.Contains(legacy.Notices, notice => notice.Message.Contains("GB18030"));
     }

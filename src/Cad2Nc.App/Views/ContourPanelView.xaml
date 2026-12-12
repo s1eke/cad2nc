@@ -287,6 +287,9 @@
 
                 <Border Grid.Row="6" BorderBrush="{ThemeResource EfRuleBrush}" BorderThickness="0,1,0,0" Padding="0,6,0,0">
                     <StackPanel Spacing="4">
+                        <TextBlock Visibility="{x:Bind ViewModel.IsOverCapacity, Mode=OneWay}"
+                            Text="{x:Bind ViewModel.CapacityText, Mode=OneWay}" TextWrapping="Wrap"
+                            Style="{StaticResource EfBodyStyle}" AutomationProperties.LiveSetting="Polite" />
                         <TextBlock
                             x:Name="ContourSelectionSummary"
                             Text="{x:Bind ViewModel.ContourSelectionSummaryText, Mode=OneWay}"

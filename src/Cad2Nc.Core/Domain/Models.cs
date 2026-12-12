@@ -237,6 +237,7 @@ public sealed record CadDocument(string SourcePath, string SourceHash, Immutable
 
 public sealed record CadImportResult(CadDocument Document)
 {
+    public CadImportSummary? Summary { get; init; }
     public ImmutableArray<Diagnostic> Diagnostics => Document.Diagnostics;
     public bool RequiresUnitsConfirmation => Document.UnitsUnspecified;
     public bool RequiresDiagnosticsConfirmation => Document.RequiresDiagnosticsConfirmation;

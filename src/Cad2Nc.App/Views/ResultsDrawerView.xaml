@@ -359,6 +359,10 @@
                                 <StackPanel Padding="12,8" Spacing="8">
                                     <TextBlock Text="{x:Bind ViewModel.OriginSummaryText, Mode=OneWay}" Style="{StaticResource EfFieldDataStyle}" Typography.NumeralAlignment="Tabular" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                                     <TextBlock Text="{x:Bind ViewModel.PlanSummaryText, Mode=OneWay}" Style="{StaticResource EfBodyStyle}" FontSize="13" TextWrapping="Wrap" />
+                                    <TextBlock Text="{x:Bind ViewModel.CapacityText, Mode=OneWay}" Visibility="{x:Bind ViewModel.HasDocument, Mode=OneWay}"
+                                        Style="{StaticResource EfBodyStyle}" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontSize="13" />
+                                    <TextBlock Text="{x:Bind ViewModel.ImportSummaryText, Mode=OneWay}" Visibility="{x:Bind ViewModel.HasDocument, Mode=OneWay}"
+                                        Style="{StaticResource EfBodyStyle}" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontSize="13" />
                                     <TextBlock Text="{x:Bind ViewModel.CutOrderSummaryText, Mode=OneWay}" Style="{StaticResource EfFieldDataStyle}" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource EfInk2Brush}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
 
                                     <StackPanel Visibility="{x:Bind ViewModel.IsBatchMode, Mode=OneWay}" Spacing="4">

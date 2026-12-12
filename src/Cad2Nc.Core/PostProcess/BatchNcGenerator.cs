@@ -1,6 +1,4 @@
 using System.Collections.Immutable;
-using NetTopologySuite.Geometries.Prepared;
-using NetTopologySuite.Index.Strtree;
 
 namespace Cad2Nc.Core;
 
@@ -71,24 +69,12 @@ public static class BatchNcGenerator
         var sheetIds = sheets.Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
         var groups = sheets.ToDictionary(sheet => sheet.Id,
             _ => new List<Contour>(), StringComparer.Ordinal);
-        var sheetGeometry = sheets.ToDictionary(sheet => sheet.Id, sheet => sheet.Geometry,
-            StringComparer.Ordinal);
-        var preparedSheets = sheets.ToDictionary(sheet => sheet.Id,
-            sheet => PreparedGeometryFactory.Prepare(sheetGeometry[sheet.Id]), StringComparer.Ordinal);
-
-        var sheetIndex = new STRtree<int>();
-        for (var i = 0; i < sheets.Count; i++)
-            sheetIndex.Insert(sheetGeometry[sheets[i].Id].EnvelopeInternal, i);
-        sheetIndex.Build();
+        var indexByBoard = new BoardAssignmentIndex(sheets);
 
         foreach (var contour in document.Contours.Where(c => !sheetIds.Contains(c.Id)))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var contourGeometry = contour.Geometry;
-            var contourEnvelope = contourGeometry.EnvelopeInternal;
-            var matches = sheetIndex.Query(contourEnvelope).Order().Select(i => sheets[i]).Where(sheet =>
-                sheetGeometry[sheet.Id].EnvelopeInternal.Covers(contourEnvelope) &&
-                preparedSheets[sheet.Id].Covers(contourGeometry)).ToArray();
+            var matches = indexByBoard.Match(contour);
             if (matches.Length == 1)
             {
                 groups[matches[0].Id].Add(contour);
@@ -110,14 +96,11 @@ public static class BatchNcGenerator
             }
         }
 
-        for (var i = 0; i < sheets.Count; i++)
-        foreach (var j in sheetIndex.Query(sheetGeometry[sheets[i].Id].EnvelopeInternal).Where(j => j > i).Order())
+        foreach (var (first, second) in indexByBoard.OverlappingPairs(cancellationToken))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (sheetGeometry[sheets[i].Id].Intersection(sheetGeometry[sheets[j].Id]).Area > GeometryTolerances.OverlappingSheetAreaEpsilon)
-                AddUniqueDiagnostic(new("batch.overlapping_sheets",
-                    $"母板 {sheets[i].Id}/{sheets[j].Id} 相交，无法安全分组。", DiagnosticSeverity.Error,
-                    RelatedField: "SheetContourId", RelatedContourIds: [sheets[i].Id, sheets[j].Id],
+            AddUniqueDiagnostic(new("batch.overlapping_sheets",
+                    $"母板 {first.Id}/{second.Id} 相交，无法安全分组。", DiagnosticSeverity.Error,
+                    RelatedField: "SheetContourId", RelatedContourIds: [first.Id, second.Id],
                     Remedy: "请在 CAD 图纸中分离重叠的母板边界，或切换到高级模式单板指定母板生成。"));
         }
 

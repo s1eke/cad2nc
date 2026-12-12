@@ -150,8 +150,8 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     public bool AreParametersEnabled => !Gate.IsConfigurationBlocked && !Session.IsNcDocument;
     public bool CanEditOriginMode => !IsMultiBoard && AreParametersEnabled;
     public bool CanSelectSheetContour => !IsMultiBoard && Session.Document is not null && AreParametersEnabled;
-    public bool CanOpenResults => Session.IsNcDocument || Session.Plan is not null || Session.IsBatchMode || DiagnosticGroups.Count > 0;
-    public bool CanBatchExport => !Gate.IsConfigurationBlocked && Session.Document is not null && IsMultiBoard && ValidationErrors.Count == 0;
+    public bool CanOpenResults => Session.ImportSummary is not null || Session.IsNcDocument || Session.Plan is not null || Session.IsBatchMode || DiagnosticGroups.Count > 0;
+    public bool CanBatchExport => !Gate.IsConfigurationBlocked && Session.CanGenerate && IsMultiBoard;
     public bool CanSaveTask => Session.CanSaveTask && !Gate.IsConfigurationBlocked;
     public bool CanExport => Session.CanExport && !Gate.IsConfigurationBlocked;
     public bool CanCopyNc => Session.CanCopy && !Gate.IsConfigurationBlocked;
@@ -1166,6 +1166,9 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
             return;
         }
         var rows = document.Parameters.Select(p => new NcParameterDisplayItem(p.Name, $"{p.Value} │ 第 {p.LineIndex + 1} 行")).ToList();
+        rows.Insert(0, new("文本编码", document.EncodingName));
+        rows.Insert(1, new("控制器", "机型未确认，按源码中的 G/M 指令解析"));
+        if (document.PlaybackError is { } error) rows.Insert(2, new("仅文本", error));
         if (document.Program?.Bounds is { } bounds)
         {
             rows.Add(new("X 范围", $"{bounds.MinX:0.###} ～ {bounds.MaxX:0.###} mm"));

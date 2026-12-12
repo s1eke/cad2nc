@@ -9,7 +9,10 @@ public sealed record NcNotice(string Message, int? LineIndex = null);
 /// unsupported geometry or control flow never produces a partial playback program.</summary>
 public sealed record NcDocument(string SourcePath, string Code, IReadOnlyList<string> Lines,
     IReadOnlyList<NcParameter> Parameters, IReadOnlyList<NcNotice> Notices,
-    NcPlaybackProgram? Program, string? PlaybackError);
+    NcPlaybackProgram? Program, string? PlaybackError)
+{
+    public string EncodingName { get; init; } = "内存文本";
+}
 
 public static class NcDocumentReader
 {
@@ -37,10 +40,10 @@ public static class NcDocumentReader
         return await Task.Run(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var (code, encodingNotice) = Decode(bytes.Span);
+            var (code, encoding, encodingNotice) = Decode(bytes.Span);
             var notices = new List<NcNotice>();
             if (encodingNotice is not null) notices.Add(new(encodingNotice));
-            return ParseCore(code, sourcePath, cancellationToken, notices);
+            return ParseCore(code, sourcePath, cancellationToken, notices) with { EncodingName = encoding };
         }, cancellationToken).ConfigureAwait(false);
     }
 
@@ -139,31 +142,31 @@ public static class NcDocumentReader
         return result;
     }
 
-    private static (string Code, string? Notice) Decode(ReadOnlySpan<byte> span)
+    private static (string Code, string Encoding, string? Notice) Decode(ReadOnlySpan<byte> span)
     {
         try
         {
             if (span.StartsWith(new byte[] { 0xEF, 0xBB, 0xBF }))
-                return (new UTF8Encoding(false, true).GetString(span[3..]), null);
+                return (new UTF8Encoding(false, true).GetString(span[3..]), "UTF-8 BOM", null);
             // Check 4-byte UTF-32 BOMs before 2-byte UTF-16 LE (FF FE is a prefix of FF FE 00 00).
             if (span.StartsWith(new byte[] { 0xFF, 0xFE, 0x00, 0x00 }))
-                return (new UTF32Encoding(bigEndian: false, byteOrderMark: false, throwOnInvalidCharacters: true).GetString(span[4..]), null);
+                return (new UTF32Encoding(bigEndian: false, byteOrderMark: false, throwOnInvalidCharacters: true).GetString(span[4..]), "UTF-32 LE", null);
             if (span.StartsWith(new byte[] { 0x00, 0x00, 0xFE, 0xFF }))
-                return (new UTF32Encoding(bigEndian: true, byteOrderMark: false, throwOnInvalidCharacters: true).GetString(span[4..]), null);
+                return (new UTF32Encoding(bigEndian: true, byteOrderMark: false, throwOnInvalidCharacters: true).GetString(span[4..]), "UTF-32 BE", null);
             if (span.StartsWith(new byte[] { 0xFF, 0xFE }))
-                return (new UnicodeEncoding(false, false, true).GetString(span[2..]), null);
+                return (new UnicodeEncoding(false, false, true).GetString(span[2..]), "UTF-16 LE", null);
             if (span.StartsWith(new byte[] { 0xFE, 0xFF }))
-                return (new UnicodeEncoding(true, false, true).GetString(span[2..]), null);
+                return (new UnicodeEncoding(true, false, true).GetString(span[2..]), "UTF-16 BE", null);
         }
         catch (DecoderFallbackException error)
         {
             throw new InvalidDataException("无法识别 NC 文本编码，请使用 UTF-8、UTF-16、UTF-32 或 GB18030。", error);
         }
-        try { return (new UTF8Encoding(false, true).GetString(span), null); }
+        try { return (new UTF8Encoding(false, true).GetString(span), "UTF-8", null); }
         catch (DecoderFallbackException)
         {
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            try { return (Encoding.GetEncoding("GB18030", EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback).GetString(span), "未检测到 UTF 编码，按 GB18030 读取文本。"); }
+            try { return (Encoding.GetEncoding("GB18030", EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback).GetString(span), "GB18030", "未检测到 UTF 编码，按 GB18030 读取文本。"); }
             catch (DecoderFallbackException error) { throw new InvalidDataException("无法识别 NC 文本编码，请使用 UTF-8、UTF-16、UTF-32 或 GB18030。", error); }
         }
     }

@@ -72,6 +72,9 @@ public sealed record WorkbenchUiState(
         if (errors > 0)
             return State(WorkbenchPhase.NeedsInput, $"{errors} 项参数有误", "修正参数后生成刀路", session.Plan is null && !session.IsBatchMode ? "生成刀路" : "更新刀路", WorkbenchPrimaryCommand.None);
 
+        if (session.CapacityError is { } capacityError)
+            return State(WorkbenchPhase.NeedsInput, "超出单板轮廓上限", capacityError, "生成刀路", WorkbenchPrimaryCommand.None);
+
         if (included == 0)
             return State(WorkbenchPhase.NeedsInput, "尚未选择轮廓", "勾选至少一个参与加工的轮廓", session.Plan is null && !session.IsBatchMode ? "生成刀路" : "更新刀路", WorkbenchPrimaryCommand.None);
 

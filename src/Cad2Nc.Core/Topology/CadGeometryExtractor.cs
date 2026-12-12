@@ -24,6 +24,7 @@ public sealed record ImportOptions
     public double FlatteningTolerance { get; init; } = 0.05;
     public double SnapTolerance { get; init; } = 0.01;
     public bool TolerantRecovery { get; init; } = false;
+    internal double SheetSizeToleranceMm => TolerantRecovery ? 0.1 : 0.01;
     public ImportLimits Limits { get; init; } = new();
     public static ImportOptions Interactive() => new() { TolerantRecovery = true };
     internal void Validate()
@@ -70,7 +71,8 @@ public sealed class CadGeometryExtractor
             messages.Add(new("geometry.ignored", "已忽略非加工实体：" + string.Join("，", flattener.Ignored.OrderByDescending(p => p.Value).Take(8).Select(p => $"{p.Key} × {p.Value}")),
                 RequiresConfirmation: true, Count: flattener.Ignored.Values.Sum()));
         var polygons = Polygonize(lines, messages, cancellationToken);
-        var contours = ContourClassifier.ClassifyContours(polygons, options, cancellationToken);
+        var sheets = new List<SheetMatch>();
+        var contours = ContourClassifier.ClassifyContours(polygons, options, cancellationToken, sheets);
         foreach (var contour in contours.Where(c => c.DefaultCutSide == CutSide.Inside))
             messages.Add(new("geometry.inner_hole", "已识别为零件内孔，默认设为内侧加工，可手动修改。",
                 DiagnosticSeverity.Information, contour.Id));
@@ -82,7 +84,12 @@ public sealed class CadGeometryExtractor
         if (contours.Length == 0) messages.Add(new("geometry.no_contours", "没有找到闭合加工轮廓。"));
         if (contours.Any(c => c.Layer.Contains('\ufffd')))
             messages.Add(new("layers.encoding", "部分图层名称无法正确解码。", RequiresConfirmation: true));
-        return new(new(sourcePath, sourceHash, contours, messages.ToImmutableArray(), unitCode == 0));
+        return new(new(sourcePath, sourceHash, contours, messages.ToImmutableArray(), unitCode == 0))
+        {
+            Summary = new(options.TolerantRecovery ? "interactive" : "strict", unitCode,
+                drawing.Header.InsUnits.ToString(), scale, options.SheetSizeToleranceMm, [.. sheets],
+                messages.GroupBy(d => d.Code).ToImmutableSortedDictionary(g => g.Key, g => g.Sum(d => d.Count), StringComparer.Ordinal))
+        };
     }
 
     internal sealed record RingRecord(string Layer, Polygon Polygon, string[] Types, int MergedCount = 0);

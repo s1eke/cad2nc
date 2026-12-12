@@ -81,6 +81,7 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
     public NcPlaybackController Playback { get; } = new();
     public string? PlaybackError { get; private set; }
     public CadDocument? Document { get; private set; }
+    public CadImportSummary? ImportSummary { get; private set; }
     public NcDocument? NcDocument { get; private set; }
     public bool IsNcDocument => NcDocument is not null;
     public ToolpathPlan? Plan { get; private set; }
@@ -154,7 +155,27 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         (Plan is not null && (Plan.Revision != revision || nc is null)) ||
         (batchResult is not null && (!batchResultCurrent || batchResult.Programs.IsDefaultOrEmpty ||
             batchResult.Programs.Any(program => program.Plan.Revision != revision)));
-    public bool CanGenerate => !IsBusy && Document is not null && Contours.Any(c => c.IsIncluded) && ValidationErrors.Count == 0;
+    private PlanningCapacity? capacity;
+    private ImmutableDictionary<string, ContourSelection>? countedSelection;
+    private ImmutableArray<BoardSelectionCount> boardCounts = [];
+
+    public ImmutableArray<BoardSelectionCount> BoardCounts
+    {
+        get
+        {
+            if (capacity is null) return [];
+            if (!ReferenceEquals(countedSelection, selectionSnapshot))
+            {
+                boardCounts = capacity.Count(selectionSnapshot);
+                countedSelection = selectionSnapshot;
+            }
+            return boardCounts;
+        }
+    }
+
+    public string? CapacityError => BoardCounts.FirstOrDefault(b => b.ExceedsLimit) is { } board
+        ? $"{board.Description}，超出单板轮廓上限，请减少勾选。" : null;
+    public bool CanGenerate => !IsBusy && Document is not null && Contours.Any(c => c.IsIncluded) && ValidationErrors.Count == 0 && CapacityError is null;
     public bool CanSaveTask => !IsBusy && !saving && Document is not null && ValidationErrors.Count == 0;
     public bool CanPlay => !IsBusy && !HasStalePlan && (!IsBatchMode || selectedBatchProgram is not null) && Playback.CanPlay;
     public bool CanCopy => !IsBusy && (IsNcDocument || (CanExport && (!IsBatchMode || selectedBatchProgram is not null)));
@@ -449,6 +470,10 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
     {
         revision++;
         Document = null;
+        ImportSummary = null;
+        countedSelection = null;
+        capacity = null;
+        boardCounts = [];
         NcDocument = null;
         Plan = null;
         plannedInputs = null;
@@ -487,10 +512,15 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
                 if (!File.Exists(source)) throw new SourceFileMissingException(source);
             }
             var result = await importer.LoadAsync(source, token);
+            var membership = result.Document.Contours.Count(c => c.IsOuterCandidate) > 1
+                ? await Task.Run(() => new PlanningCapacity(result.Document, token), token)
+                : new PlanningCapacity(result.Document, token);
             token.ThrowIfCancellationRequested();
             if (serial != operationId) return;
             ReplaceDocument();
             Document = result.Document;
+            ImportSummary = result.Summary;
+            capacity = membership;
             TaskPath = taskPath;
             if (task is not null) config = task.Config;
             validation.InvalidateDocumentCaches();
@@ -1049,7 +1079,7 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         foreach (var name in new[]
         {
             nameof(CanGenerate), nameof(CanSaveTask), nameof(CanExport), nameof(CanCopy), nameof(CanPlay),
-            nameof(CanUndo), nameof(CanRedo), nameof(IsDirty), nameof(HasStalePlan), nameof(ValidationErrors),
+            nameof(BoardCounts), nameof(CapacityError), nameof(CanUndo), nameof(CanRedo), nameof(IsDirty), nameof(HasStalePlan), nameof(ValidationErrors),
             nameof(InspectionItems), nameof(PendingInspectionCount), nameof(DiagnosticsConfirmed)
         })
         {
