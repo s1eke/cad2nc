@@ -50,6 +50,45 @@ if ($StaticOnly) { return }
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
+// Read the Unicode link directly, including on runners with a non-Chinese ANSI code page.
+public static class Cad2NcInstallerShortcut {
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+    private class ShellLink {}
+    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellLinkW {
+        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int count, IntPtr findData, uint flags);
+        void GetIDList(out IntPtr list);
+        void SetIDList(IntPtr list);
+        void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder text, int count);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string text);
+        void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int count);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string path);
+        void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder args, int count);
+    }
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode)]
+    private static extern uint GetLongPathName(string path, StringBuilder result, int count);
+    private static string Expand(string value) {
+        var result = new StringBuilder(32768);
+        var path = Environment.ExpandEnvironmentVariables(value);
+        uint length = GetLongPathName(path, result, result.Capacity);
+        return length > 0 && length < result.Capacity ? result.ToString() : path;
+    }
+    public static string[] Read(string file) {
+        object obj = new ShellLink();
+        try {
+            ((System.Runtime.InteropServices.ComTypes.IPersistFile)obj).Load(file, 0);
+            var link = (IShellLinkW)obj;
+            var path = new StringBuilder(32768);
+            var dir = new StringBuilder(32768);
+            var args = new StringBuilder(32768);
+            link.GetPath(path, path.Capacity, IntPtr.Zero, 0);
+            link.GetWorkingDirectory(dir, dir.Capacity);
+            link.GetArguments(args, args.Capacity);
+            return new[] { Expand(path.ToString()), Expand(dir.ToString()), args.ToString() };
+        } finally { Marshal.FinalReleaseComObject(obj); }
+    }
+}
 public static class Cad2NcInstallerRegistryIdentity {
     [DllImport("advapi32.dll")] static extern int RegOpenCurrentUser(int desired, out IntPtr key);
     [DllImport("advapi32.dll")] static extern int RegCloseKey(IntPtr key);
@@ -186,10 +225,11 @@ function Assert-TestShortcuts([bool]$Expected) {
     foreach ($link in $shortcuts) {
         if ((Test-Path -LiteralPath $link -PathType Leaf) -ne $Expected) { throw "Unexpected shortcut state: $link" }
         if (!$Expected) { continue }
-        $shell = New-Object -ComObject WScript.Shell
-        $shortcut = $shell.CreateShortcut($link)
-        if ($shortcut.TargetPath -ne (Join-Path $installDirectory 'CAD2NC.exe') -or
-            $shortcut.WorkingDirectory.TrimEnd('\') -ne $installDirectory) { throw "Invalid shortcut target: $link" }
+        $target, $working, $arguments = [Cad2NcInstallerShortcut]::Read($link)
+        if ($target -ne (Join-Path $installDirectory 'CAD2NC.exe') -or ![IO.File]::Exists($target) -or
+            $working.TrimEnd('\') -ne $installDirectory -or ![IO.Directory]::Exists($working) -or $arguments) {
+            throw "Invalid shortcut $link. Target='$target', working directory='$working', arguments='$arguments', expected installation='$installDirectory'."
+        }
     }
     if ($shortcuts.Count) { Write-Host "PASS desktop and Start menu shortcuts present=$Expected" }
 }
