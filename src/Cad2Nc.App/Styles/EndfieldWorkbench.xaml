@@ -1,0 +1,336 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Cad2Nc.App.Controls">
+
+    <!-- =================================================================== -->
+    <!-- Specialized Workbench Controls (Lists, Slider, Tabs, Expanders)     -->
+    <!-- =================================================================== -->
+
+    <!-- Shared Base Contour ListViewItem: 0 radius, 1px hairline, 4px left EfTraceBrush bar -->
+    <Style x:Key="EfBaseContourListItemStyle" TargetType="ListViewItem">
+        <Setter Property="Padding" Value="8,5,6,5" />
+        <Setter Property="Margin" Value="0" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfRuleBrush}" />
+        <Setter Property="BorderThickness" Value="0,0,0,1" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Stretch" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListViewItem">
+                    <Border
+                        x:Name="RootBorder"
+                        Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        CornerRadius="0">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootBorder.Background" Value="{ThemeResource EfListHoverBgBrush}" />
+                                        <Setter Target="TraceBar.Opacity" Value="1" />
+                                        <Setter Target="ContentTranslate.X" Value="2" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootBorder.Background" Value="{ThemeResource EfChipBrush}" />
+                                        <Setter Target="TraceBar.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Selected">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootBorder.Background" Value="{ThemeResource EfListSelectedBgBrush}" />
+                                        <Setter Target="TraceBar.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="SelectedUnfocused">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootBorder.Background" Value="{ThemeResource EfListSelectedBgBrush}" />
+                                        <Setter Target="TraceBar.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="PointerOverSelected">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootBorder.Background" Value="{ThemeResource EfChipBrush}" />
+                                        <Setter Target="TraceBar.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="PressedSelected">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootBorder.Background" Value="{ThemeResource EfChipHoverBrush}" />
+                                        <Setter Target="TraceBar.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootBorder.Opacity" Value="0.4" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Grid>
+                            <Rectangle
+                                x:Name="TraceBar"
+                                Width="4"
+                                HorizontalAlignment="Left"
+                                Fill="{ThemeResource EfTraceBrush}"
+                                Opacity="0"
+                                IsHitTestVisible="False" />
+                            <ContentPresenter
+                                x:Name="ContentPresenter"
+                                Margin="{TemplateBinding Padding}"
+                                Content="{TemplateBinding Content}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}"
+                                ContentTransitions="{TemplateBinding ContentTransitions}"
+                                HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
+                                <ContentPresenter.RenderTransform>
+                                    <TranslateTransform x:Name="ContentTranslate" X="0" />
+                                </ContentPresenter.RenderTransform>
+                            </ContentPresenter>
+                        </Grid>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Contour ListViewItem: 66px min height -->
+    <Style x:Key="EfContourListItemStyle" TargetType="ListViewItem" BasedOn="{StaticResource EfBaseContourListItemStyle}">
+        <Setter Property="MinHeight" Value="66" />
+        <Setter Property="Padding" Value="8,5,6,5" />
+    </Style>
+
+    <!-- Playback Slider: 0 radius 4px track + sharp 10x18 #FFFA00 rectangular thumb -->
+    <Style x:Key="EfPlaybackSliderStyle" TargetType="Slider">
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="Background" Value="#FF353535" />
+        <Setter Property="Foreground" Value="{StaticResource EfCanvasAccentBrush}" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Slider">
+                    <Grid x:Name="SliderContainer" Background="Transparent" Control.IsTemplateFocusTarget="True">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="ThumbScale.ScaleX" Value="1.15" />
+                                        <Setter Target="ThumbScale.ScaleY" Value="1.12" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="ThumbScale.ScaleX" Value="1.2" />
+                                        <Setter Target="ThumbScale.ScaleY" Value="1.15" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="SliderContainer.Opacity" Value="0.35" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Grid x:Name="HorizontalTemplate" MinHeight="28">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Rectangle
+                                x:Name="HorizontalTrackRect"
+                                Grid.Row="1"
+                                Grid.ColumnSpan="3"
+                                Height="4"
+                                Fill="{TemplateBinding Background}" />
+                            <Rectangle
+                                x:Name="HorizontalDecreaseRect"
+                                Grid.Row="1"
+                                Grid.Column="0"
+                                Height="4"
+                                Fill="{TemplateBinding Foreground}" />
+                            <Thumb
+                                x:Name="HorizontalThumb"
+                                Grid.Row="0"
+                                Grid.RowSpan="3"
+                                Grid.Column="1"
+                                Width="10"
+                                Height="18"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                RenderTransformOrigin="0.5,0.5"
+                                DataContext="{TemplateBinding Value}"
+                                AutomationProperties.AccessibilityView="Raw"
+                                FocusVisualMargin="-4,-4,-4,-4">
+                                <Thumb.RenderTransform>
+                                    <ScaleTransform x:Name="ThumbScale" ScaleX="1" ScaleY="1" />
+                                </Thumb.RenderTransform>
+                                <Thumb.Template>
+                                    <ControlTemplate TargetType="Thumb">
+                                        <Border
+                                            Background="#FFFFFA00"
+                                            BorderBrush="#FF161616"
+                                            BorderThickness="1"
+                                            CornerRadius="0">
+                                            <Rectangle
+                                                Width="2"
+                                                Height="8"
+                                                Fill="#FF161616"
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center" />
+                                        </Border>
+                                    </ControlTemplate>
+                                </Thumb.Template>
+                            </Thumb>
+                        </Grid>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Result TabView (preserves built-in TabView template parts & UIA SelectionItemPattern) -->
+    <Style x:Key="EfResultTabViewStyle" TargetType="TabView">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="TabWidthMode" Value="SizeToContent" />
+    </Style>
+
+    <!-- Parameter Expander (preserves built-in Expander template parts) -->
+    <Style x:Key="WorkbenchExpanderStyle" TargetType="Expander">
+        <Setter Property="MinHeight" Value="36" />
+        <Setter Property="Padding" Value="10,8" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Margin" Value="0,0,0,2" />
+        <Setter Property="Background" Value="{ThemeResource EfPanelSubtleBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfRuleBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="FontWeight" Value="Bold" />
+    </Style>
+
+    <!-- Parameter NumberBox (preserves built-in NumberBox template parts) -->
+    <Style x:Key="ParameterBox" TargetType="NumberBox">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+        <Setter Property="SpinButtonPlacementMode" Value="Hidden" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="Margin" Value="0,0,0,8" />
+        <Setter Property="MinHeight" Value="{StaticResource CompactControlHeight}" />
+        <Setter Property="ValidationMode" Value="Disabled" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="{ThemeResource EfPanelBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfRuleBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+
+    <!-- =================================================================== -->
+    <!-- Simple Mode Ergonomic Workflow & Mode Switcher Styles               -->
+    <!-- =================================================================== -->
+
+    <!-- Simple Mode Step Block Card: orthogonal 0-radius panel with 1px rule and 14px padding -->
+    <Style x:Key="EfSimpleSectionCardStyle" TargetType="Border" BasedOn="{StaticResource WorkbenchPanelStyle}">
+        <Setter Property="Padding" Value="14" />
+    </Style>
+
+    <!-- Simple Mode Workflow Step Index Square (01 / 02 / 03) -->
+    <Style x:Key="EfSimpleStepBadgeStyle" TargetType="Border">
+        <Setter Property="Width" Value="20" />
+        <Setter Property="Height" Value="20" />
+        <Setter Property="Background" Value="{ThemeResource EfTagBgBrush}" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <!-- Simple Mode Hero Primary Workflow CTA: 44px height, 8px BR chamfer, #FFFA00 fill + #161616 text -->
+    <Style x:Key="EfSimpleHeroCtaStyle" TargetType="Button" BasedOn="{StaticResource EfBaseChamferButtonStyle}">
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="MinHeight" Value="44" />
+        <Setter Property="Padding" Value="16,0,26,0" />
+        <Setter Property="Background" Value="{ThemeResource EfSignalBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource EfOnSignalBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfHeroCtaBorderBrush}" />
+        <Setter Property="controls:ChamferButtonChrome.CutSize" Value="8" />
+        <Setter Property="controls:ChamferButtonChrome.HoverBackground" Value="{ThemeResource EfHeroCtaHoverBgBrush}" />
+        <Setter Property="controls:ChamferButtonChrome.HoverForeground" Value="{ThemeResource EfHeroCtaHoverFgBrush}" />
+        <Setter Property="controls:ChamferButtonChrome.HoverBorderBrush" Value="{ThemeResource EfHeroCtaBorderBrush}" />
+    </Style>
+
+    <!-- Simple Mode Secondary Dock Action CTA: 36px height, 6px BR chamfer, #FFFA00 wipe hover -->
+    <Style x:Key="EfSimpleSecondaryCtaStyle" TargetType="Button" BasedOn="{StaticResource EfSecondaryButtonStyle}">
+        <Setter Property="MinHeight" Value="36" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Padding" Value="12,0,18,0" />
+    </Style>
+
+    <!-- Simple Mode Quick Parameter NumberBox (preserves built-in template parts; 2px EfTraceBrush bottom focus bar via TextControl* tokens) -->
+    <Style x:Key="EfSimpleQuickNumberBoxStyle" TargetType="NumberBox">
+        <Setter Property="FontFamily" Value="{StaticResource EfFontUi}" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+        <Setter Property="SpinButtonPlacementMode" Value="Hidden" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="MinHeight" Value="34" />
+        <Setter Property="ValidationMode" Value="Disabled" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="{ThemeResource EfPanelBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource EfInkBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfRuleBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+
+    <!-- Simple Mode Streamlined Contour Row: 44px min height -->
+    <Style x:Key="EfSimpleContourItemStyle" TargetType="ListViewItem" BasedOn="{StaticResource EfBaseContourListItemStyle}">
+        <Setter Property="MinHeight" Value="44" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="Padding" Value="10,6,8,6" />
+    </Style>
+
+    <!-- Footer Corner Mode Switcher (Simple -> Advanced): 26px height, 6px BR chamfer, #FFFA00 hover wipe -->
+    <Style x:Key="EfModeSwitchButtonStyle" TargetType="Button" BasedOn="{StaticResource EfSecondaryButtonStyle}">
+        <Setter Property="MinHeight" Value="26" />
+        <Setter Property="Padding" Value="10,0,16,0" />
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Background" Value="{ThemeResource EfChipBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource EfInkBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfRuleStrongBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+
+    <!-- Footer Corner Mode Switcher Active (Advanced -> Simple): 26px height, 6px BR chamfer, #FFFA00 fill + #161616 Bold text -->
+    <Style x:Key="EfModeSwitchActiveButtonStyle" TargetType="Button" BasedOn="{StaticResource EfBaseChamferButtonStyle}">
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="MinHeight" Value="26" />
+        <Setter Property="Padding" Value="10,0,16,0" />
+        <Setter Property="Background" Value="{ThemeResource EfSignalBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource EfOnSignalBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource EfInkBrush}" />
+        <Setter Property="controls:ChamferButtonChrome.CutSize" Value="6" />
+        <Setter Property="controls:ChamferButtonChrome.HoverBackground" Value="{ThemeResource EfHeroCtaHoverBgBrush}" />
+        <Setter Property="controls:ChamferButtonChrome.HoverForeground" Value="{ThemeResource EfHeroCtaHoverFgBrush}" />
+        <Setter Property="controls:ChamferButtonChrome.HoverBorderBrush" Value="{ThemeResource EfInkBrush}" />
+    </Style>
+</ResourceDictionary>

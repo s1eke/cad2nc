@@ -97,6 +97,31 @@ public sealed record PlaybackViewState(
     string DurationText,
     int? CurrentLineIndex)
 {
+    internal static PlaybackViewState Capture(WorkbenchSession session)
+    {
+        var playback = session.Playback;
+        var duration = playback.Program?.DurationSeconds ?? 0;
+        return new(
+            CanPlay: session.CanPlay,
+            IsPlaying: playback.IsPlaying,
+            PositionSeconds: playback.PositionSeconds,
+            DurationSeconds: duration,
+            Progress: playback.Progress,
+            Speed: playback.Speed,
+            PositionText: FormatClock(playback.PositionSeconds),
+            DurationText: FormatClock(duration),
+            CurrentLineIndex: playback.Frame?.Motion.LineIndex);
+    }
+
+    private static string FormatClock(double seconds)
+    {
+        if (!double.IsFinite(seconds) || seconds <= 0) return "00:00";
+        var ts = TimeSpan.FromSeconds(seconds);
+        return ts.TotalHours >= 1
+            ? $"{(int)ts.TotalHours:00}:{ts.Minutes:00}:{ts.Seconds:00}"
+            : $"{ts.Minutes:00}:{ts.Seconds:00}";
+    }
+
     public static PlaybackViewState Empty { get; } = new(false, false, 0, 0, 0, 10, "00:00", "00:00", null);
 }
 

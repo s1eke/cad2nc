@@ -154,35 +154,7 @@ public sealed partial class WorkbenchViewModel
         }
     }
 
-    // Numeric parameter value projections (preserving rejected edits cleanly)
-    public double GetParameterNumber(string field)
-    {
-        if (Session.TryGetRejectedNumber(field, out var rejected))
-            return rejected;
-        return field switch
-        {
-            nameof(ToolConfig.ToolNumber) => Session.Config.Tool.ToolNumber,
-            nameof(ToolConfig.LengthOffset) => Session.Config.Tool.LengthOffset,
-            nameof(ToolConfig.Diameter) => Session.Config.Tool.Diameter,
-            nameof(MachiningConfig.SpindleSpeed) => Session.Config.Machining.SpindleSpeed,
-            nameof(MachiningConfig.CuttingFeed) => Session.Config.Machining.CuttingFeed,
-            nameof(MachiningConfig.PlungeFeed) => Session.Config.Machining.PlungeFeed,
-            nameof(MachiningConfig.CuttingDepth) => Session.Config.Machining.CuttingDepth,
-            nameof(MachiningConfig.SafeZ) => Session.Config.Machining.SafeZ,
-            nameof(MachiningConfig.MaxStepDown) => Session.Config.Machining.MaxStepDown,
-            nameof(MachiningConfig.LeaveSkin) => Session.Config.Machining.LeaveSkin,
-            nameof(MachiningConfig.EdgeAllowance) => Session.Config.Machining.EdgeAllowance,
-            nameof(MachiningConfig.BoardThickness) => Session.Config.Machining.BoardThickness,
-            nameof(MachiningConfig.RampLength) => Session.Config.Machining.RampLength,
-            nameof(MachiningConfig.RampFeed) => Session.Config.Machining.RampFeed,
-            nameof(MachineConfig.ParkX) => Session.Config.Machine.ParkX,
-            nameof(MachineConfig.ParkY) => Session.Config.Machine.ParkY,
-            nameof(MachineConfig.ParkZ) => Session.Config.Machine.ParkZ,
-            "ManualOriginX" => Session.Workpiece.ManualOrigin?.X ?? double.NaN,
-            "ManualOriginY" => Session.Workpiece.ManualOrigin?.Y ?? double.NaN,
-            _ => double.NaN
-        };
-    }
+    public double GetParameterNumber(string field) => Parameters.GetParameterNumber(field);
 
     // Parameter inspector conditional visibility & schematic labels
     public bool HasValidationErrors => ValidationErrors.Count > 0;
@@ -246,7 +218,7 @@ public sealed partial class WorkbenchViewModel
     public string InsideSelectedLabel => $"选中 {SelectedContourCount} 项设为内侧孔";
 
     private ContourRow[] SelectedRowsSnapshot() =>
-        Session.Contours.Where(c => selectedContourIdSet.Contains(c.Id)).ToArray();
+        ContourList.SelectedRows;
 
     public string SelectedContourHeadingText
     {

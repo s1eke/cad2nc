@@ -10,6 +10,7 @@
   <ItemGroup><Using Include="Xunit" /></ItemGroup>
   <ItemGroup>
     <Compile Include="../../src/Cad2Nc.App/Controls/SceneGeometry.cs" Link="SceneGeometry.cs" />
+    <Compile Include="../../src/Cad2Nc.App/Services/WindowsLaunchArguments.cs" Link="WindowsLaunchArguments.cs" />
     <Compile Include="../../src/Cad2Nc.App/TitleBarRegionGeometry.cs" Link="TitleBarRegionGeometry.cs" />
   </ItemGroup>
 </Project>
