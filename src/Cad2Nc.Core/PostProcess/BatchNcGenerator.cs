@@ -189,22 +189,26 @@ public static class BatchNcGenerator
     /// and rolls back all committed files if any move fails.
     /// </summary>
     public static ImmutableArray<string> Write(string directory, BatchNcGenerationResult result) =>
-        WriteCore(directory, result, static (source, destination) => File.Move(source, destination, overwrite: true));
+        Write(new BatchExportManifest(directory, result));
+
+    public static ImmutableArray<string> Write(BatchExportManifest manifest)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        return WriteCore(manifest.DirectoryPath, manifest.Batch, File.Move, manifest);
+    }
 
     internal static ImmutableArray<string> WriteCore(
         string directory,
         BatchNcGenerationResult result,
-        Action<string, string> moveFile)
+        Action<string, string> moveFile,
+        BatchExportManifest? reviewed = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         ArgumentNullException.ThrowIfNull(result);
         ArgumentNullException.ThrowIfNull(moveFile);
-        if (result.HasErrors) throw new InvalidOperationException("批量刀路包含错误，未写出任何 NC 文件。");
-        if (!result.Succeeded) throw new InvalidOperationException("没有可写出的 NC 文件。");
-
-        var fullDirectory = Path.GetFullPath(directory);
+        var manifest = reviewed ?? new BatchExportManifest(directory, result);
+        var fullDirectory = manifest.DirectoryPath;
         var entries = new List<(string Target, string FormattedCode, string TempPath)>(result.Programs.Length);
-        var seenTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var program in result.Programs)
         {
@@ -212,10 +216,7 @@ public static class BatchNcGenerator
             ArgumentNullException.ThrowIfNull(program.Plan);
             ArgumentNullException.ThrowIfNull(program.Code);
             program.Plan.Config.Validate();
-            var candidatePath = Path.Combine(fullDirectory, program.SuggestedFileName);
-            var target = NcGenerator.ValidateOutputPath(candidatePath, program.Plan);
-            if (!seenTargets.Add(target))
-                throw new InvalidOperationException($"批量输出存在重复的目标文件：{Path.GetFileName(target)}。");
+            var target = manifest.Targets[entries.Count].Path;
             if (program.Code != program.Result.Code)
             {
                 NcGenerator.StrictAscii.GetByteCount(program.Code);
@@ -252,7 +253,8 @@ public static class BatchNcGenerator
             {
                 var entry = entries[i];
                 string? backupPath = null;
-                if (File.Exists(entry.Target))
+                manifest.Verify(i);
+                if (manifest.Targets[i].Overwrites)
                 {
                     backupPath = Path.Combine(Path.GetDirectoryName(entry.Target)!, $".cad2nc.{Guid.NewGuid():N}.bak");
                     File.Move(entry.Target, backupPath, overwrite: true);
@@ -298,9 +300,8 @@ public static class BatchNcGenerator
                     AtomicFile.TryDelete(target);
                 }
             }
-            // Remove any leftover staged temp files and backups.
+            // Keep any backup that could not be restored for manual recovery.
             foreach (var temp in stagedTemps) AtomicFile.TryDelete(temp);
-            foreach (var backup in backups) AtomicFile.TryDelete(backup);
             throw;
         }
     }

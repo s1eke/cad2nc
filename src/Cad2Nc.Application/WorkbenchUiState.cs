@@ -41,10 +41,13 @@ public sealed record WorkbenchUiState(
         var included = session.Contours.Count(contour => contour.IsIncluded);
         var errors = session.ValidationErrors.Count;
         var hasDiagnostics = diagnosticGroupCount > 0;
-        var diagnosticText = DiagnosticText(diagnosticGroupCount, highestDiagnosticSeverity);
+        var routineReminder = session.CanExport && highestDiagnosticSeverity == DiagnosticSeverity.Warning &&
+            session.Diagnostics.Any(d => d.Code == "plan.workholding_unmodeled") &&
+            session.Diagnostics.All(d => d.Severity == DiagnosticSeverity.Information || d.Code == "plan.workholding_unmodeled");
+        var diagnosticText = routineReminder ? "请核对装夹" : DiagnosticText(diagnosticGroupCount, highestDiagnosticSeverity);
         var resultRoute = session.IsNcDocument && !session.IsBusy
             ? WorkbenchResultRoute.Code
-            : session.GenerationOutcome == GenerationOutcome.Failed || highestDiagnosticSeverity is DiagnosticSeverity.Warning or DiagnosticSeverity.Error
+            : session.GenerationOutcome == GenerationOutcome.Failed || (!routineReminder && highestDiagnosticSeverity is DiagnosticSeverity.Warning or DiagnosticSeverity.Error)
                 ? WorkbenchResultRoute.Diagnostics
                 : WorkbenchResultRoute.Summary;
 

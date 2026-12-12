@@ -619,10 +619,8 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
             IsResultsDrawerOpen = true;
             if (Session.IsNcDocument || Session.NcLines.Count > 0)
                 ActiveResultRoute = WorkbenchResultRoute.Code;
-            else if (DiagnosticGroups.Count > 0)
-                ActiveResultRoute = WorkbenchResultRoute.Diagnostics;
             else
-                ActiveResultRoute = WorkbenchResultRoute.Summary;
+                ActiveResultRoute = UiState.ResultRoute;
         }
     }
 

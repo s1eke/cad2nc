@@ -38,6 +38,8 @@ public sealed partial class ResultsDrawerView : UserControl
     public WorkbenchViewModel? ViewModel => _viewModel;
 
     public event EventHandler<NcPlaybackFrame?>? PlaybackFrameUpdated;
+    public event EventHandler? GenerateRequested;
+    private void Generate_Click(object sender, RoutedEventArgs e) => GenerateRequested?.Invoke(this, EventArgs.Empty);
     public event EventHandler? PlaybackProgramChanged;
     public event EventHandler<IReadOnlyList<string>>? LocateContoursRequested;
     public event EventHandler? BatchBoardSelectionChanged;

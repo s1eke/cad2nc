@@ -68,7 +68,7 @@ internal sealed class WinUiDocumentWorkflowService(
     public async Task<bool> SaveOrExportFileAsync(bool nc, bool forcePicker)
     {
         if (!Gate.CanStartFileWrite || Session.Document is null) return false;
-        if (!nc) commitPendingInputs();
+        commitPendingInputs();
         if (nc && !Session.CanExport) return false;
         if (!nc && !Session.CanSaveTask) return false;
         using var writeLease = Gate.TryEnter(UiInteractionScope.FileWrite);
@@ -270,25 +270,33 @@ internal sealed class WinUiDocumentWorkflowService(
 
     private async Task<bool> ExportBatchToDirectoryAsync(CadDocument document, long revision, string directory, bool forcePicker)
     {
-        if (forcePicker)
+        var batch = Session.BatchResult;
+        if (batch is null || !Session.CanExport) return false;
+        BatchExportManifest manifest;
+        while (true)
         {
-            var picked = await dialogs.PickFolderAsync(directory);
-            if (picked is null) return false;
-            directory = picked;
-        }
-        var batch = Session.BatchResult!;
-        var existing = batch.Programs.Select(p => Path.Combine(directory, p.SuggestedFileName)).Where(File.Exists).ToArray();
-        if (existing.Length > 0)
-        {
-            var decision = await dialogs.ShowMessageDialogAsync("批量 NC 文件已存在", string.Join(Environment.NewLine, existing), "覆盖全部", "取消");
+            if (forcePicker)
+            {
+                var picked = await dialogs.PickFolderAsync(directory);
+                if (picked is null) return false;
+                directory = picked;
+            }
+
+            manifest = await Task.Run(() => new BatchExportManifest(directory, batch));
+            if (Gate.IsClosingApproved) return false;
+            var decision = await dialogs.ReviewBatchAsync(manifest);
+            if (decision == ContentDialogResult.Secondary) { forcePicker = true; continue; }
             if (decision != ContentDialogResult.Primary) return false;
+            break;
         }
-        if (Gate.IsClosingApproved || !ReferenceEquals(Session.Document, document) || Session.Revision != revision)
+
+        if (Gate.IsClosingApproved || !ReferenceEquals(Session.Document, document) || Session.Revision != revision ||
+            !ReferenceEquals(Session.BatchResult, batch) || !Session.CanExport)
         {
             viewModel.ShowNotice("批量导出已取消", "当前图纸或参数已变化，请重新导出。", NoticeSeverity.Warning);
             return false;
         }
-        var paths = await Session.ExportBatchNcAsync(directory);
+        var paths = await Session.ExportReviewedBatchAsync(manifest);
         viewModel.ShowNotice(
             "批量 NC 已导出",
             $"共导出 {paths.Length} 个文件至 {directory}",

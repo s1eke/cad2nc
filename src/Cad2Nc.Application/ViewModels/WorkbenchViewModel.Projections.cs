@@ -13,6 +13,14 @@ public sealed partial class WorkbenchViewModel
     public bool IsSettingsPage => ActivePage == AppPage.Settings;
     public bool IsEmptyCanvasVisible => !HasDocument && !IsNcDocument;
     public bool IsStalePlanVisible => Session.HasStalePlan && !IsNcDocument;
+    public bool ShowBoardPickerHint => IsBatchOverviewPlayback && Session.CanExport;
+    public string StaleReasonText => Session.DescribeStalePlan();
+    public string BoardContext => IsNcDocument ? "只读" : !HasDocument ? "" :
+        Session.SelectedBatchSheetId is { } id ? $"母板 {id}" :
+        IsMultiBoard ? $"全部 {SheetCandidateCount} 块母板" :
+        Session.Workpiece.SheetContourId is { } sheet ? $"母板 {sheet}" :
+        SheetCandidateCount == 1 ? $"母板 {Session.SheetCandidates[0].Id}" : "全图";
+    public string CompactScopeText => HasDocument ? $"{BoardContext}  ·  已勾选 {IncludedContourCount}/{TotalContourCount}" : BoardContext;
     public bool IsCanvasLegendVisible => HasDocument || IsNcDocument;
     public bool HasSelectedBatchProgram => Session.SelectedBatchProgram is not null;
     public bool HasSettingsError => !string.IsNullOrWhiteSpace(SettingsErrorText);
@@ -21,7 +29,7 @@ public sealed partial class WorkbenchViewModel
     public bool CanExecuteSimpleRegenerate => Session.CanGenerate && !Gate.IsConfigurationBlocked;
 
     // Header & Results labels
-    public string ExportButtonLabel => IsMultiBoard ? "导出多个 NC" : "导出 NC";
+    public string ExportButtonLabel => IsMultiBoard ? "导出清单" : "导出 NC";
     public string OpenResultsButtonLabel => IsNcDocument ? "程序详情" : "查看结果";
     public string ResultsTitleText => IsNcDocument ? "NC 文件查看" : "加工结果";
     public string DiagnosticTabHeader => IsNcDocument ? "解析提示" : "诊断与提示";
@@ -214,6 +222,7 @@ public sealed partial class WorkbenchViewModel
     public bool CanShowToolpathOrder => Session.CanExport;
     public string ToolpathOrderTooltip => Session.CanExport ? "查看本次有效刀路的加工顺序" : "生成有效刀路后查看加工顺序";
     public int SelectedContourCount => SelectedContourIds.Count;
+    public string VisibleScopeText => $"当前 {FilteredContours.Count} 项  ·  全图已勾选 {IncludedContourCount} 项";
     public string ContourSelectionSummaryText => $"选中 {SelectedContourCount} │ 加工 {IncludedContourCount} / {TotalContourCount}";
     public string ContourListCountText => returnedFromToolpathOrder
         ? "刀路待更新 │ 已返回全部轮廓"
@@ -362,7 +371,7 @@ public sealed partial class WorkbenchViewModel
             if (Session.IsBusy) return "取消计算";
             if (Session.IsNcDocument) return PlaybackState.IsPlaying ? "暂停模拟" : "播放模拟";
             if (!HasDocument) return "打开图纸 (DWG / DXF / NC)";
-            if (Session.CanExport && !Session.HasStalePlan) return IsMultiBoard ? "导出多个 NC" : "导出 NC 程序";
+            if (Session.CanExport && !Session.HasStalePlan) return IsMultiBoard ? $"查看导出清单（{Session.BatchResult?.Programs.Length ?? 0}）" : "导出 NC 程序";
             return Session.HasStalePlan ? "重新生成刀路 (F5)" : "生成刀路 (F5)";
         }
     }
@@ -551,7 +560,7 @@ public sealed partial class WorkbenchViewModel
     {
         foreach (var name in new[]
         {
-            nameof(SelectedContourCount), nameof(ContourSelectionSummaryText), nameof(ContourListCountText),
+            nameof(SelectedContourCount), nameof(VisibleScopeText), nameof(ContourSelectionSummaryText), nameof(ContourListCountText),
             nameof(ContourScopeText), nameof(HasContourFilter), nameof(ContourFilterText), nameof(SimpleContourSummary),
             nameof(IncludeVisibleLabel), nameof(ExcludeVisibleLabel), nameof(OutsideSelectedLabel), nameof(InsideSelectedLabel),
             nameof(SelectedContourHeadingText), nameof(AreSelectedOutside), nameof(AreSelectedInside),
@@ -584,6 +593,7 @@ public sealed partial class WorkbenchViewModel
         foreach (var name in new[]
         {
             nameof(IsEmptyCanvasVisible), nameof(IsStalePlanVisible), nameof(IsCanvasLegendVisible),
+            nameof(CompactScopeText), nameof(ShowBoardPickerHint), nameof(StaleReasonText), nameof(VisibleScopeText),
             nameof(HasSelectedBatchProgram), nameof(CanEditSettingsPreferences), nameof(CanPrintLabels),
             nameof(CanExecuteSimpleRegenerate), nameof(ExportButtonLabel), nameof(OpenResultsButtonLabel),
             nameof(ResultsTitleText), nameof(DiagnosticTabHeader), nameof(DiagnosticShortcutLabel),

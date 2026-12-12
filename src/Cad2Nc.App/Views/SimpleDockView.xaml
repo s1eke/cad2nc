@@ -213,6 +213,12 @@
                                     x:Name="SimpleContourPickerHost" AutomationProperties.Name="仅操作当前显示的轮廓"
                                     Visibility="{x:Bind ViewModel.ShowSimpleContourPicker, Mode=OneWay}"
                                     Spacing="6">
+                                    <Grid>
+                                        <TextBlock Text="{x:Bind ViewModel.VisibleScopeText, Mode=OneWay}" FontSize="12"
+                                            VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" />
+                                        <Button HorizontalAlignment="Right" Content="撤销" Style="{StaticResource CompactButtonStyle}"
+                                            Command="{x:Bind ViewModel.UndoCommand}" ToolTipService.ToolTip="撤销上一步 (Ctrl+Z)" />
+                                    </Grid>
                                     <Grid ColumnSpacing="4">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -238,7 +244,7 @@
                                             Style="{StaticResource CompactButtonStyle}" />
                                         <Button
                                             Grid.Column="2"
-                                            Content="取消当前"
+                                            Content="取消当前勾选"
                                             Command="{x:Bind ViewModel.ExcludeVisibleContoursCommand}"
                                             HorizontalAlignment="Stretch"
                                             MinHeight="26"

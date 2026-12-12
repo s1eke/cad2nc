@@ -117,6 +117,7 @@ public sealed partial class MainWindow : Window
         SimpleDock.HeroActionRequested += (_, _) => _ = RunGuardedAsync(ExecuteSimpleHeroActionAsync, "操作失败");
         SimpleDock.LocateSelectionRequested += (_, _) => FocusSelectionOnCanvas();
 
+        ResultsDrawer.GenerateRequested += (_, _) => _ = RunGuardedAsync(GenerateAsync, "无法生成完整刀路");
         ResultsDrawer.PlaybackFrameUpdated += (_, frame) => Preview.UpdatePlayback(frame);
         ResultsDrawer.PlaybackProgramChanged += (_, _) => SyncPlaybackProgramToCanvas();
         ResultsDrawer.LocateContoursRequested += (_, ids) => LocateContours(ids);

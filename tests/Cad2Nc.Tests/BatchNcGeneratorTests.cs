@@ -94,6 +94,49 @@ public sealed class BatchNcGeneratorTests
     }
 
     [Fact]
+    public void ReviewedDestinationsCannotEscapeOrOverwriteChangesAndRollbackEarlierFiles()
+    {
+        var batch = BatchNcGenerator.Generate(PlannerTests.Document(
+            PlannerTests.Rectangle("S1", 0, 0, 100, 100, sheet: true),
+            PlannerTests.Rectangle("A", 10, 10, 20, 20),
+            PlannerTests.Rectangle("S2", 200, 0, 100, 100, sheet: true),
+            PlannerTests.Rectangle("B", 210, 10, 20, 20)), ConfigurationDefaults.Lnc());
+        var directory = Directory.CreateTempSubdirectory("cad2nc-review-");
+        try
+        {
+            BatchExportManifest Review(string name) => new(directory.FullName, batch with
+            {
+                Programs = [batch.Programs[0], batch.Programs[1] with { SuggestedFileName = name }]
+            });
+            Assert.Throws<ArgumentException>(() => Review("../escape.nc"));
+            Assert.Throws<ArgumentException>(() => Review("board.dxf"));
+            Assert.Throws<InvalidOperationException>(() => Review(batch.Programs[0].SuggestedFileName.ToUpperInvariant()));
+
+            var manifest = new BatchExportManifest(directory.FullName, batch);
+            Assert.Equal(0, manifest.OverwriteCount);
+            Assert.Equal(["S1", "S2"], manifest.Targets.Select(t => t.SheetId));
+            Assert.All(manifest.Targets, target => Assert.Equal(1, target.RouteCount));
+            var first = manifest.Targets[0].Path;
+            var second = manifest.Targets[1].Path;
+            File.WriteAllText(first, "original");
+            var reviewed = new BatchExportManifest(directory.FullName, batch);
+            Assert.Equal(1, reviewed.OverwriteCount);
+            File.WriteAllText(second, "new file");
+            Assert.Throws<IOException>(() => BatchNcGenerator.Write(reviewed));
+            Assert.Equal("original", File.ReadAllText(first));
+            Assert.Equal("new file", File.ReadAllText(second));
+            Assert.Equal(2, directory.GetFiles().Length);
+
+            var overwrite = new BatchExportManifest(directory.FullName, batch);
+            File.AppendAllText(second, " updated");
+            Assert.Throws<IOException>(() => BatchNcGenerator.Write(overwrite));
+            Assert.Equal("new file updated", File.ReadAllText(second));
+            Assert.Equal(2, BatchNcGenerator.Write(new BatchExportManifest(directory.FullName, batch)).Length);
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Fact]
     public void WritesStableNumberedFilesForSuccessfulBatch()
     {
         var document = PlannerTests.Document(

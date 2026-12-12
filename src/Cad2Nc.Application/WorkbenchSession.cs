@@ -84,6 +84,29 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
     public NcDocument? NcDocument { get; private set; }
     public bool IsNcDocument => NcDocument is not null;
     public ToolpathPlan? Plan { get; private set; }
+    private EditSnapshot? plannedInputs;
+
+    public string DescribeStalePlan()
+    {
+        if (!HasStalePlan) return "";
+        if (plannedInputs is not { } previous) return "刀路无效，请核对诊断与加工设置。";
+        var changes = new List<string>();
+        var before = previous.Config;
+        var now = Config;
+        if (previous.Selection.Count != selectionSnapshot.Count ||
+            !previous.Selection.All(p => selectionSnapshot.TryGetValue(p.Key, out var value) && value == p.Value))
+            changes.Add("加工轮廓或补偿侧");
+        if (before.Tool != now.Tool) changes.Add("刀具");
+        if (before.Machine != now.Machine) changes.Add("机床设置");
+        if (previous.Workpiece != Workpiece || before.OriginMode != now.OriginMode) changes.Add("母板或原点");
+        if (before.Machining.BoardThickness != now.Machining.BoardThickness) changes.Add("板厚");
+        if (before.Machining.CuttingDepth != now.Machining.CuttingDepth || before.Machining.ZReference != now.Machining.ZReference)
+            changes.Add("最终 Z 或基准");
+        if (before.Machining with { BoardThickness = now.Machining.BoardThickness, CuttingDepth = now.Machining.CuttingDepth,
+            ZReference = now.Machining.ZReference } != now.Machining) changes.Add("加工参数");
+        if (ValidationErrors.Count > 0) changes.Add("未通过校验的输入");
+        return changes.Count == 0 ? "旧程序已停用，请重新生成刀路。" : $"{string.Join("、", changes)}已变化，旧程序已停用。";
+    }
     public BatchNcGenerationResult? BatchResult => batchResult;
     public BatchNcProgram? SelectedBatchProgram => selectedBatchProgram;
     public string? SelectedBatchSheetId => selectedBatchProgram?.SheetContourId;
@@ -428,6 +451,7 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         Document = null;
         NcDocument = null;
         Plan = null;
+        plannedInputs = null;
         batchResult = null;
         batchResultCurrent = false;
         workpiece = new();
@@ -624,6 +648,7 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
             batchResult = null;
             batchResultCurrent = false;
             Plan = output.Plan;
+            plannedInputs = Capture();
             nc = output;
             NcLines = output.Lines;
             PlaybackError = null;
@@ -868,7 +893,18 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
     }
 
     /// <summary>Writes all validated motherboard programs into a directory.</summary>
-    public async Task<ImmutableArray<string>> ExportBatchNcAsync(string directory, CancellationToken cancellationToken = default)
+    public Task<ImmutableArray<string>> ExportBatchNcAsync(string directory, CancellationToken cancellationToken = default) =>
+        ExportBatchAsync(directory, null, cancellationToken);
+
+    public Task<ImmutableArray<string>> ExportReviewedBatchAsync(BatchExportManifest manifest, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        if (!CanExport || !ReferenceEquals(manifest.Batch, batchResult))
+            throw new InvalidOperationException("当前刀路已变化，请重新生成并核对导出清单。");
+        return ExportBatchAsync(manifest.DirectoryPath, manifest, cancellationToken);
+    }
+
+    private async Task<ImmutableArray<string>> ExportBatchAsync(string directory, BatchExportManifest? reviewed, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
@@ -878,13 +914,15 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         NotifyAvailability();
         try
         {
-            var result = IsBatchMode && batchResultCurrent && batchResult?.Succeeded == true
+            var result = reviewed?.Batch ?? (IsBatchMode && batchResultCurrent && batchResult?.Succeeded == true
                 && Document is not null && !HasStalePlan && ValidationErrors.Count == 0
                 ? batchResult
-                : await GenerateBatchAsync(cancellationToken);
+                : await GenerateBatchAsync(cancellationToken));
             var document = Document;
             var expectedRevision = revision;
-            var paths = await MachiningCoordinator.WriteBatchNcAsync(directory, result, cancellationToken);
+            var paths = reviewed is null
+                ? await MachiningCoordinator.WriteBatchNcAsync(directory, result, cancellationToken)
+                : await Task.Run(() => BatchNcGenerator.Write(reviewed), cancellationToken);
             if (ReferenceEquals(Document, document) && revision == expectedRevision)
                 Status = $"已导出 {paths.Length} 个 NC 文件";
             return paths;
@@ -936,6 +974,7 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
     {
         batchResult = batch;
         batchResultCurrent = true;
+        plannedInputs = Capture();
         Plan = null;
         Diagnostics.Clear();
         foreach (var diagnostic in Document!.Diagnostics.Concat(batch.Diagnostics).Concat(taskDiagnostics).Distinct())

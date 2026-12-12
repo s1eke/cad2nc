@@ -87,6 +87,35 @@ internal sealed class WinUiFileDialogService(Window window, FrameworkElement roo
         return await dialog.ShowAsync();
     }
 
+    public async Task<ContentDialogResult> ReviewBatchAsync(BatchExportManifest manifest)
+    {
+        using var lease = gate.TryEnter(UiInteractionScope.ModalDialog);
+        if (lease is null) return ContentDialogResult.None;
+
+        var overwrite = manifest.OverwriteCount;
+        var content = new StackPanel { Spacing = 12 };
+        content.Children.Add(new TextBlock
+        {
+            Text = $"{manifest.Targets.Length} 个 NC 文件  ·  {manifest.Targets.Sum(t => t.RouteCount)} 条刀路  ·  将覆盖 {overwrite} 个文件",
+            TextWrapping = TextWrapping.Wrap
+        });
+        content.Children.Add(new TextBlock { Text = manifest.DirectoryPath, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+        var items = new ListView { SelectionMode = ListViewSelectionMode.None, MaxHeight = 280 };
+        foreach (var item in manifest.Targets)
+        {
+            items.Items.Add(new TextBlock
+            {
+                Text = $"母板 {item.SheetId}  ·  {item.RouteCount} 条刀路  ·  {(item.Overwrites ? "覆盖" : "新建")}\n{Path.GetFileName(item.Path)}",
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 5, 0, 5)
+            });
+        }
+        content.Children.Add(items);
+        var dialog = CreateStyledDialog("核对多板导出清单", content, overwrite > 0 ? "覆盖并导出" : "确认导出",
+            "取消", "更换目录", defaultButton: overwrite > 0 ? ContentDialogButton.Close : ContentDialogButton.Primary);
+        return await dialog.ShowAsync();
+    }
+
     public async Task<ContentDialogResult> ShowConfigurationDiffDialogAsync(
         string presetName,
         ConversionConfig current,

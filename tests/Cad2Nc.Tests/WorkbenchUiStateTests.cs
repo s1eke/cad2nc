@@ -12,6 +12,30 @@ public sealed class WorkbenchUiStateTests : IDisposable
     public void Dispose() => Directory.Delete(directory, true);
 
     [Fact]
+    public async Task RoutineReminderStaysVisibleWithoutTakingOverTheCanvasAndStaleCodeIsDisabled()
+    {
+        using var session = Session(planner: (request, _) => Task.FromResult(ToolpathPlanner.Generate(request) with
+        {
+            Diagnostics = [new("plan.workholding_unmodeled", "装夹提示", DiagnosticSeverity.Warning)]
+        }));
+        await session.LoadCadAsync("fixture.dxf");
+        await session.GenerateAsync();
+        var ready = WorkbenchUiState.Create(session, 1, 1, DiagnosticSeverity.Warning);
+        Assert.Equal(WorkbenchResultRoute.Summary, ready.ResultRoute);
+        Assert.Equal("请核对装夹", ready.DiagnosticBadgeText);
+        Assert.True(ready.HasDiagnostics);
+        Assert.Equal("", session.DescribeStalePlan());
+        session.UpdateConfig(session.Config with { Machining = session.Config.Machining with { BoardThickness = 19 } });
+        Assert.Contains("板厚", session.DescribeStalePlan());
+        Assert.False(session.CanCopy);
+        Assert.False(session.CanPlay);
+        Assert.False(session.CanExport);
+        Assert.Empty(session.NcLines);
+        session.Undo();
+        Assert.Contains("重新生成", session.DescribeStalePlan());
+    }
+
+    [Fact]
     public void EmptyStateHasNoPrimaryCommandAndCompactsDiagnosticOccurrences()
     {
         using var session = Session();

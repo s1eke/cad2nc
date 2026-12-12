@@ -522,6 +522,26 @@ public sealed class ApplicationAuditFixesTests : IDisposable
     }
 
     [Fact]
+    public async Task BatchReviewIsBoundToOneSuccessfulGenerationEvenWithUnchangedInputs()
+    {
+        var document = MultiBoardDocument();
+        using var session = new WorkbenchSession(new UserStore(SettingsDirectory), new FakeImporter(document));
+        await session.LoadCadAsync(document.SourcePath);
+        var first = await session.GenerateBatchAsync();
+        var folder = Path.Combine(SettingsDirectory, "新建 目录");
+        var manifest = new BatchExportManifest(folder, first);
+        await session.GenerateAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => session.ExportReviewedBatchAsync(manifest));
+        Assert.False(Directory.Exists(folder));
+        var current = new BatchExportManifest(folder, session.BatchResult!);
+        session.SelectBatchProgram(current.Targets[1].SheetId);
+        Assert.Equal(2, (await session.ExportReviewedBatchAsync(current)).Length);
+        session.Contours.First(row => row.IsIncluded).IsIncluded = false;
+        Assert.Contains("加工轮廓", session.DescribeStalePlan());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => session.ExportReviewedBatchAsync(current));
+    }
+
+    [Fact]
     public async Task CachedValidationErrorsAndNcCodeStayConsistentAcrossEdits()
     {
         var document = SingleBoardDocument();

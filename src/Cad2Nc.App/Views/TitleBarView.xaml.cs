@@ -61,16 +61,16 @@ public sealed partial class TitleBarView : UserControl
         _lastWidth = windowWidth;
         if (_viewModel is null) return;
         var workbench = _viewModel.IsWorkbenchPage;
-        var advanced = _viewModel.IsAdvancedMode;
-        var external = _viewModel.IsNcDocument;
+        var showContext = workbench && (_viewModel.HasDocument || _viewModel.IsNcDocument || _viewModel.IsAdvancedMode);
 
         BrandName.Visibility = windowWidth is > 0 and < 580 ? Visibility.Collapsed : Visibility.Visible;
         SimpleModeIndicator.Visibility = windowWidth is > 0 and < 680 ? Visibility.Collapsed : Visibility.Visible;
         DocumentTitle.Visibility = windowWidth is > 0 and < 900 ? Visibility.Collapsed : Visibility.Visible;
-        WorkbenchContextBar.Visibility = workbench && advanced ? Visibility.Visible : Visibility.Collapsed;
-        SelectionHeader.Visibility = workbench && advanced && !external && windowWidth >= 1100 ? Visibility.Visible : Visibility.Collapsed;
-        ResultContextHeader.Visibility = workbench && advanced && windowWidth >= 650 ? Visibility.Visible : Visibility.Collapsed;
-        NextActionText.Visibility = workbench && advanced && windowWidth >= 1400 ? Visibility.Visible : Visibility.Collapsed;
+        WorkbenchContextBar.Visibility = showContext ? Visibility.Visible : Visibility.Collapsed;
+        SelectionHeader.Visibility = showContext ? Visibility.Visible : Visibility.Collapsed;
+        ResultContextHeader.Visibility = showContext ? Visibility.Visible : Visibility.Collapsed;
+        OpenResultsButton.Visibility = showContext && windowWidth >= 710 && (_viewModel.HasDocument || _viewModel.IsNcDocument) ? Visibility.Visible : Visibility.Collapsed;
+        NextActionText.Visibility = showContext && windowWidth >= 1400 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
