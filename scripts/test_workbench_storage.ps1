@@ -9,11 +9,9 @@ persistence of directory resets without changing task or generated-program state
 All writes stay in a unique workspace QA directory. Existing CAD2NC processes are
 left untouched. Only the process created by this script is closed.
 .PARAMETER NativePickers
-Also attempts native filename editing/submission and selecting a new folder.
-These optional steps have NOT passed in the Codex sandbox: the native Edit may
-expose no UIA ValuePattern, and direct control text updates can leave the shell's
-committed filename unchanged. Use this switch only in an environment where native
-picker automation works. Skipped native submission checks are never marked passed.
+Checks native filename editing/submission and selecting a new folder. The edit
+and the resulting files or preferences are checked independently. Only use this
+switch on an isolated interactive desktop.
 .NOTES
 No global keyboard or mouse input is sent. Use -Dwg to additionally check a DWG
 before the bundled DXF. -KeepOpen retains this script's process for deliberate QA
@@ -194,7 +192,18 @@ function Native-Picker {
         [Windows.Automation.AutomationElement]::FromHandle([IntPtr]$element.Current.NativeWindowHandle)
     }
 }
-function Fill-NativePicker([string]$Path) {
+function Confirm-NativePicker($Picker) {
+    # WinUI sometimes projects native buttons as Pane. Verify IDOK and its owner
+    # before addressing WM_COMMAND to this dialog, as in Cancel-NativePicker.
+    if ($Picker.Current.ProcessId -ne $script:ownedProcess.Id -or !$Picker.Current.NativeWindowHandle) { throw 'Unexpected picker owner' }
+    $save = Find-Id '1' $Picker
+    if ($null -eq $save -or !$save.Current.IsEnabled -or $save.Current.ProcessId -ne $script:ownedProcess.Id -or
+        [StorageQaNative]::GetDlgCtrlID([IntPtr]$save.Current.NativeWindowHandle) -ne 1) { throw 'Native picker IDOK is unavailable' }
+    if (![StorageQaNative]::PostMessage([IntPtr]$Picker.Current.NativeWindowHandle, 0x0111, [IntPtr]::new(1), [IntPtr]$save.Current.NativeWindowHandle)) {
+        throw 'The owned picker could not receive IDOK.'
+    }
+}
+function Fill-NativePicker([string]$Path, [switch]$Folder) {
     if (![IO.Path]::GetFullPath($Path).StartsWith($qa + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Picker target is outside the test directory.' }
     Wait-Until { $null -ne (Native-Picker) } 'Native file picker'
     $picker = Native-Picker
@@ -230,13 +239,25 @@ function Fill-NativePicker([string]$Path) {
     else { throw 'Native filename control is not editable' }
     $script:pickerCapture++
     Capture ("native-picker-{0:00}.png" -f $script:pickerCapture) ([IntPtr]$picker.Current.NativeWindowHandle)
-    # WinUI sometimes projects native buttons as Pane. Verify IDOK and its owner
-    # before addressing WM_COMMAND to this dialog, as in Cancel-NativePicker.
-    $save = Find-Id '1' $picker
-    if ($null -eq $save -or !$save.Current.IsEnabled -or $save.Current.ProcessId -ne $script:ownedProcess.Id -or
-        [StorageQaNative]::GetDlgCtrlID([IntPtr]$save.Current.NativeWindowHandle) -ne 1) { throw 'Native picker IDOK is unavailable' }
-    if (![StorageQaNative]::PostMessage([IntPtr]$picker.Current.NativeWindowHandle, 0x0111, [IntPtr]::new(1), [IntPtr]$save.Current.NativeWindowHandle)) {
-        throw 'The owned picker could not receive IDOK.'
+    $dialogHandle = $picker.Current.NativeWindowHandle
+    Confirm-NativePicker $picker
+    if ($Folder) {
+        # Accepting a full folder path may navigate into it first. In that case
+        # confirm the current folder only after checking both shell fields.
+        Wait-Until {
+            $active = Native-Picker
+            if ($null -eq $active) { return $true }
+            if ($active.Current.NativeWindowHandle -ne $dialogHandle) { throw 'Unexpected new folder dialog' }
+            $address = Find-Id '1001' $active
+            $leaf = Find-Id '1152' $active
+            $null -ne $address -and $address.Current.Name.TrimEnd('\').EndsWith($Path, [StringComparison]::OrdinalIgnoreCase) -and
+                $null -ne $leaf -and $leaf.Current.Name -eq [IO.Path]::GetFileName($Path)
+        } 'Selected folder matches the QA destination'
+        $active = Native-Picker
+        if ($null -ne $active) {
+            if ($active.Current.NativeWindowHandle -ne $dialogHandle) { throw 'Folder picker changed' }
+            Confirm-NativePicker $active
+        }
     }
     Wait-Until { $null -eq (Native-Picker) } 'Native picker closes'
 }
@@ -261,7 +282,7 @@ function Write-State([string]$Status, [string]$ErrorText = '') {
         nativeDirectorySelectionVerified = $script:directorySelectionVerified
         physicalMouseHitTestingVerified = $false
         skippedChecks = if (-not $NativePickers) { @('Native filename submission and final normalized-path overwrite', 'Native folder selection and changed-directory persistence') } else { @() }
-        nativeAutomationLimitation = 'Native filename and folder submission has not passed in the Codex sandbox; opening/cancelling a picker is a separate check.'
+        nativeAutomationLimitation = 'Submitted names and directories require a working native dialog on the isolated desktop.'
     } |
         ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $qa 'result.json') -Encoding utf8
 }
@@ -418,7 +439,7 @@ try {
         $changedTaskDirectory = Join-Path $qa '更改后任务'
         New-Item -ItemType Directory -Path $changedTaskDirectory -Force | Out-Null
         Invoke-Name '更改默认任务文件夹'
-        Fill-NativePicker $changedTaskDirectory
+        Fill-NativePicker $changedTaskDirectory -Folder
         Wait-Until { (Read-Settings).taskDirectory -eq $changedTaskDirectory } 'Directory update persisted from UI'
         Assert-Check ((Read-Settings).ncDirectory -eq $ncDirectory) 'Changing task directory preserves the NC directory'
         $script:directorySelectionVerified = $true
@@ -431,11 +452,16 @@ try {
     # Saving a task does not rewrite the settings file. The first explicit
     # settings save is the point where the optional legacy default is persisted.
     Assert-Check ((Read-Settings).ncReviewWidth -eq 480) 'Saving legacy settings persists the 480 DIP NC reading-width default'
-    Assert-Check $true 'Settings resets persist without writing into the host Documents folders'
+    $reset = Read-Settings
+    Assert-Check ($null -eq $reset.taskDirectory -and $null -eq $reset.ncDirectory) 'Both directory resets persist'
     Assert-Check ((Find-Id 'DocumentTitle').Current.Name -eq $titleBeforeSettings) 'Directory changes preserve the task saved state'
     Capture '05-directory-reset.png'
     Invoke-Element (Find-Id 'SettingsBackButton')
-    Wait-Until { -not (Find-Id 'WorkbenchContextBar').Current.IsOffscreen -and -not (Find-Id 'ExportButton').Current.IsOffscreen } 'Return to workbench'
+    Wait-Until {
+        $context = Find-Id 'WorkbenchContextBar'
+        $export = Find-Id 'ExportButton'
+        $null -ne $context -and !$context.Current.IsOffscreen -and $null -ne $export -and !$export.Current.IsOffscreen
+    } 'Return to workbench'
     Assert-Check ((Find-Id 'ExportButton').Current.IsEnabled -and (Find-Id 'PlaybackButton').Current.IsEnabled) 'Directory changes retain the valid NC result and playback'
     Write-State 'passed'
     Write-Output "STORAGE_UI_CHECK_COMPLETE processId=$($script:ownedProcess.Id) qa=$qa"
