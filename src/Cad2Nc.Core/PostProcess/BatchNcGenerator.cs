@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using NetTopologySuite.Geometries.Prepared;
+using NetTopologySuite.Index.Strtree;
 
 namespace Cad2Nc.Core;
 
@@ -75,12 +76,17 @@ public static class BatchNcGenerator
         var preparedSheets = sheets.ToDictionary(sheet => sheet.Id,
             sheet => PreparedGeometryFactory.Prepare(sheetGeometry[sheet.Id]), StringComparer.Ordinal);
 
+        var sheetIndex = new STRtree<int>();
+        for (var i = 0; i < sheets.Count; i++)
+            sheetIndex.Insert(sheetGeometry[sheets[i].Id].EnvelopeInternal, i);
+        sheetIndex.Build();
+
         foreach (var contour in document.Contours.Where(c => !sheetIds.Contains(c.Id)))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var contourGeometry = contour.Geometry;
             var contourEnvelope = contourGeometry.EnvelopeInternal;
-            var matches = sheets.Where(sheet =>
+            var matches = sheetIndex.Query(contourEnvelope).Order().Select(i => sheets[i]).Where(sheet =>
                 sheetGeometry[sheet.Id].EnvelopeInternal.Covers(contourEnvelope) &&
                 preparedSheets[sheet.Id].Covers(contourGeometry)).ToArray();
             if (matches.Length == 1)
@@ -105,7 +111,7 @@ public static class BatchNcGenerator
         }
 
         for (var i = 0; i < sheets.Count; i++)
-        for (var j = i + 1; j < sheets.Count; j++)
+        foreach (var j in sheetIndex.Query(sheetGeometry[sheets[i].Id].EnvelopeInternal).Where(j => j > i).Order())
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (sheetGeometry[sheets[i].Id].Intersection(sheetGeometry[sheets[j].Id]).Area > GeometryTolerances.OverlappingSheetAreaEpsilon)

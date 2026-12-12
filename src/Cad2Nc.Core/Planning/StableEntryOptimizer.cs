@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Geometries.Prepared;
-using NetTopologySuite.Index.Strtree;
 
 namespace Cad2Nc.Core;
 
@@ -15,7 +14,6 @@ internal static class StableEntryOptimizer
 {
     private static readonly GeometryFactory Factory = new();
 
-    private sealed record ReferenceBoundary(int ProfileIndex, Geometry Boundary);
     private readonly record struct EntryChoice(Point2 Point, Point2 QuantizedPoint, bool IsVertex,
         int SegmentIndex, double QuantizedScore);
 
@@ -63,19 +61,9 @@ internal static class StableEntryOptimizer
         ImmutableArray<Diagnostic>.Builder diagnostics,
         CancellationToken cancellationToken)
     {
-        var hasOtherReferences = profiles.Count > 1;
-        var referenceTree = new STRtree<ReferenceBoundary>();
-        var allReferenceBounds = new Envelope();
-        if (hasOtherReferences)
-        {
-            for (var i = 0; i < profiles.Count; i++)
-            {
-                var boundary = profiles[i].Geometry.Boundary;
-                referenceTree.Insert(boundary.EnvelopeInternal, new(i, boundary));
-                allReferenceBounds.ExpandToInclude(boundary.EnvelopeInternal);
-            }
-            referenceTree.Build();
-        }
+        var references = profiles.Count > 1
+            ? new BoundaryDistanceIndex(profiles.Select(profile => profile.Geometry.Boundary), cancellationToken)
+            : null;
         var sheetBoundary = sheet?.Geometry.Boundary;
         var preparedSheet = sheet is null ? null : PreparedGeometryFactory.Prepare(sheet.Geometry);
 
@@ -84,7 +72,7 @@ internal static class StableEntryOptimizer
         {
             cancellationToken.ThrowIfCancellationRequested();
             var path = paths[pathIndex];
-            if (!hasOtherReferences && sheet is null)
+            if (references is null && sheet is null)
             {
                 AddEntryFallbackDiagnostic(diagnostics, path.ContourId,
                     "没有可评分的安全参考几何，保留原左下角起点。");
@@ -92,8 +80,7 @@ internal static class StableEntryOptimizer
                 continue;
             }
 
-            var best = FindBestEntryCandidate(path, pathIndex, origin, config, hasOtherReferences,
-                referenceTree, allReferenceBounds, sheetBoundary, preparedSheet, cancellationToken);
+            var best = FindBestEntryCandidate(path, pathIndex, origin, config, references, sheetBoundary, preparedSheet, cancellationToken);
             if (best is not { } winner)
             {
                 AddEntryFallbackDiagnostic(diagnostics, path.ContourId,
@@ -134,9 +121,7 @@ internal static class StableEntryOptimizer
         int pathIndex,
         Point2 origin,
         ConversionConfig config,
-        bool hasOtherReferences,
-        STRtree<ReferenceBoundary> referenceTree,
-        Envelope allReferenceBounds,
+        BoundaryDistanceIndex? references,
         Geometry? sheetBoundary,
         IPreparedGeometry? preparedSheet,
         CancellationToken cancellationToken)
@@ -172,8 +157,7 @@ internal static class StableEntryOptimizer
                 release = ToCadCoordinates(pos.Point, origin);
             }
             var candidate = points[vertexIndex];
-            var score = EntryScore(candidate, release, pathIndex, config, hasOtherReferences,
-                referenceTree, allReferenceBounds, sheetBoundary, preparedSheet);
+            var score = EntryScore(candidate, release, pathIndex, config, references, sheetBoundary, preparedSheet);
             if (!double.IsFinite(score)) continue;
             Consider(new(candidate, RouteGeometryHelper.Quantize(candidate), true, vertexIndex,
                 RouteGeometryHelper.Quantize(score)));
@@ -218,8 +202,7 @@ internal static class StableEntryOptimizer
                     continue;
                 release = ToCadCoordinates(pos.Point, origin);
             }
-            var score = EntryScore(midpoint, release, pathIndex, config, hasOtherReferences,
-                referenceTree, allReferenceBounds, sheetBoundary, preparedSheet);
+            var score = EntryScore(midpoint, release, pathIndex, config, references, sheetBoundary, preparedSheet);
             if (!double.IsFinite(score)) continue;
             Consider(new(midpoint, RouteGeometryHelper.Quantize(midpoint), false, segmentIndex,
                 RouteGeometryHelper.Quantize(score)));
@@ -275,28 +258,22 @@ internal static class StableEntryOptimizer
         Point2? release,
         int pathIndex,
         ConversionConfig config,
-        bool hasOtherReferences,
-        STRtree<ReferenceBoundary> referenceTree,
-        Envelope allReferenceBounds,
+        BoundaryDistanceIndex? references,
         Geometry? sheetBoundary,
         IPreparedGeometry? preparedSheet)
     {
-        var startScore = PointSafetyScore(start, pathIndex, hasOtherReferences, referenceTree,
-            allReferenceBounds, sheetBoundary, preparedSheet);
+        var startScore = PointSafetyScore(start, pathIndex, references, sheetBoundary, preparedSheet);
         if (!double.IsFinite(startScore)) return double.NaN;
         if (config.Machining.EntryMode != EntryMode.Ramp) return startScore;
         if (release is not { } releasePoint) return double.NaN;
-        var releaseScore = PointSafetyScore(releasePoint, pathIndex, hasOtherReferences, referenceTree,
-            allReferenceBounds, sheetBoundary, preparedSheet);
+        var releaseScore = PointSafetyScore(releasePoint, pathIndex, references, sheetBoundary, preparedSheet);
         return double.IsFinite(releaseScore) ? Math.Min(startScore, releaseScore) : double.NaN;
     }
 
     private static double PointSafetyScore(
         Point2 point,
         int pathIndex,
-        bool hasOtherReferences,
-        STRtree<ReferenceBoundary> referenceTree,
-        Envelope allReferenceBounds,
+        BoundaryDistanceIndex? references,
         Geometry? sheetBoundary,
         IPreparedGeometry? preparedSheet)
     {
@@ -309,43 +286,7 @@ internal static class StableEntryOptimizer
                 return -distance;
             score = distance;
         }
-        if (!hasOtherReferences) return score;
-
-        if (double.IsFinite(score))
-        {
-            foreach (var reference in referenceTree.Query(GeometryMath.ExpandedEnvelope(pointGeometry, score)))
-            {
-                if (reference.ProfileIndex == pathIndex) continue;
-                score = Math.Min(score, reference.Boundary.Distance(pointGeometry));
-            }
-            return score;
-        }
-
-        var combined = new Envelope(allReferenceBounds);
-        combined.ExpandToInclude(point.X, point.Y);
-        var limit = Math.Sqrt(combined.Width * combined.Width + combined.Height * combined.Height) + 1;
-        var radius = Math.Max(1.0, limit * 0.05);
-        var searchedRadius = 0d;
-        while (double.IsPositiveInfinity(score))
-        {
-            searchedRadius = radius;
-            foreach (var reference in referenceTree.Query(GeometryMath.ExpandedEnvelope(pointGeometry, radius)))
-            {
-                if (reference.ProfileIndex == pathIndex) continue;
-                score = Math.Min(score, reference.Boundary.Distance(pointGeometry));
-            }
-            if (radius >= limit) break;
-            radius = Math.Min(limit, radius * 2);
-        }
-        if (double.IsFinite(score) && score > searchedRadius)
-        {
-            foreach (var reference in referenceTree.Query(GeometryMath.ExpandedEnvelope(pointGeometry, score)))
-            {
-                if (reference.ProfileIndex == pathIndex) continue;
-                score = Math.Min(score, reference.Boundary.Distance(pointGeometry));
-            }
-        }
-        return score;
+        return references?.NearestOther(pointGeometry, pathIndex, score) ?? score;
     }
 
     private static ImmutableArray<Point2> RotateAtVertex(IReadOnlyList<Point2> points, int vertexIndex)
