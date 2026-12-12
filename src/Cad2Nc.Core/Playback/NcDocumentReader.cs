@@ -33,11 +33,11 @@ public static class NcDocumentReader
             if (memory.Length + count > MaxBytes) throw new InvalidDataException("NC 文件超过 32 MiB，暂不能打开。");
             memory.Write(buffer, 0, count);
         }
-        var bytes = memory.ToArray();
+        var bytes = memory.GetBuffer().AsMemory(0, checked((int)memory.Length));
         return await Task.Run(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var (code, encodingNotice) = Decode(bytes);
+            var (code, encodingNotice) = Decode(bytes.Span);
             var notices = new List<NcNotice>();
             if (encodingNotice is not null) notices.Add(new(encodingNotice));
             return ParseCore(code, sourcePath, cancellationToken, notices);
@@ -54,21 +54,11 @@ public static class NcDocumentReader
     private static NcDocument ParseCore(string code, string sourcePath, CancellationToken token, List<NcNotice> notices)
     {
         notices.Add(new("参数摘要列出源码声明的不同值及首次出现行；刀具直径、余量与实际机床配置未提供。"));
-        var lines = new List<string>();
-        using (var reader = new StringReader(code))
-        {
-            string? line;
-            while ((line = reader.ReadLine()) is not null)
-            {
-                token.ThrowIfCancellationRequested();
-                if (lines.Count >= MaxLines) throw new InvalidDataException("NC 程序超过 100 万行，暂不能打开。");
-                lines.Add(line);
-            }
-        }
+        var lines = new NcSourceLines(code, false, MaxLines, token);
         var parameters = ReadParameters(lines, token, notices);
         NcPlaybackProgram? program = null;
         string? playbackError = null;
-        try { program = NcPlaybackParser.ParseExternal(code, token, notices); }
+        try { program = NcPlaybackParser.ParseExternal(lines, token, notices); }
         catch (InvalidDataException error) { playbackError = error.Message; }
         if (program is not null)
         {
@@ -76,10 +66,10 @@ public static class NcDocumentReader
             if (program.InitialPosition is { IsZKnown: false } && !notices.Any(n => n.Message.Contains("未给出 Z", StringComparison.Ordinal)))
                 notices.Add(new("程序未给出 Z，显示 XY 位置；Z 和实际加工深度未指定。"));
         }
-        return new(sourcePath, code, lines.AsReadOnly(), parameters.AsReadOnly(), notices.AsReadOnly(), program, playbackError);
+        return new(sourcePath, code, lines, parameters.AsReadOnly(), notices.AsReadOnly(), program, playbackError);
     }
 
-    private static List<NcParameter> ReadParameters(List<string> lines, CancellationToken token, List<NcNotice> notices)
+    private static List<NcParameter> ReadParameters(NcSourceLines lines, CancellationToken token, List<NcNotice> notices)
     {
         var result = new List<NcParameter>();
         var unique = new HashSet<(string, string)>();
@@ -95,7 +85,7 @@ public static class NcDocumentReader
             token.ThrowIfCancellationRequested();
             try
             {
-                var block = GCodeLexer.StripCommentsSpan(lines[lineIndex], lineIndex, scratch);
+                var block = GCodeLexer.StripCommentsSpan(lines.GetSpan(lineIndex), lineIndex, scratch);
                 if (block.Length == 0 || (block.Length == 1 && block[0] == '%')) continue;
                 GCodeLexer.ReadWords(block, lineIndex, words);
             }
@@ -110,6 +100,9 @@ public static class NcDocumentReader
             for (var i = 0; i < words.Count; i++)
             {
                 var (letter, value) = words[i];
+                if (letter is not ('O' or 'T' or 'H' or 'S' or 'F' or 'G' or 'M')) continue;
+                if (letter == 'G' && value is not (20 or 21 or 17 or 18 or 19 or 90 or 91 or 90.1 or 91.1
+                    or 54 or 55 or 56 or 57 or 58 or 59 or 93 or 94 or 95)) continue;
                 string? name = null;
                 var text = GCodeLexer.Number(value);
                 switch (letter)
@@ -146,32 +139,31 @@ public static class NcDocumentReader
         return result;
     }
 
-    private static (string Code, string? Notice) Decode(byte[] bytes)
+    private static (string Code, string? Notice) Decode(ReadOnlySpan<byte> span)
     {
-        var span = bytes.AsSpan();
         try
         {
             if (span.StartsWith(new byte[] { 0xEF, 0xBB, 0xBF }))
-                return (new UTF8Encoding(false, true).GetString(bytes, 3, bytes.Length - 3), null);
+                return (new UTF8Encoding(false, true).GetString(span[3..]), null);
             // Check 4-byte UTF-32 BOMs before 2-byte UTF-16 LE (FF FE is a prefix of FF FE 00 00).
             if (span.StartsWith(new byte[] { 0xFF, 0xFE, 0x00, 0x00 }))
-                return (new UTF32Encoding(bigEndian: false, byteOrderMark: false, throwOnInvalidCharacters: true).GetString(bytes, 4, bytes.Length - 4), null);
+                return (new UTF32Encoding(bigEndian: false, byteOrderMark: false, throwOnInvalidCharacters: true).GetString(span[4..]), null);
             if (span.StartsWith(new byte[] { 0x00, 0x00, 0xFE, 0xFF }))
-                return (new UTF32Encoding(bigEndian: true, byteOrderMark: false, throwOnInvalidCharacters: true).GetString(bytes, 4, bytes.Length - 4), null);
+                return (new UTF32Encoding(bigEndian: true, byteOrderMark: false, throwOnInvalidCharacters: true).GetString(span[4..]), null);
             if (span.StartsWith(new byte[] { 0xFF, 0xFE }))
-                return (new UnicodeEncoding(false, false, true).GetString(bytes, 2, bytes.Length - 2), null);
+                return (new UnicodeEncoding(false, false, true).GetString(span[2..]), null);
             if (span.StartsWith(new byte[] { 0xFE, 0xFF }))
-                return (new UnicodeEncoding(true, false, true).GetString(bytes, 2, bytes.Length - 2), null);
+                return (new UnicodeEncoding(true, false, true).GetString(span[2..]), null);
         }
         catch (DecoderFallbackException error)
         {
             throw new InvalidDataException("无法识别 NC 文本编码，请使用 UTF-8、UTF-16、UTF-32 或 GB18030。", error);
         }
-        try { return (new UTF8Encoding(false, true).GetString(bytes), null); }
+        try { return (new UTF8Encoding(false, true).GetString(span), null); }
         catch (DecoderFallbackException)
         {
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            try { return (Encoding.GetEncoding("GB18030", EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback).GetString(bytes), "未检测到 UTF 编码，按 GB18030 读取文本。"); }
+            try { return (Encoding.GetEncoding("GB18030", EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback).GetString(span), "未检测到 UTF 编码，按 GB18030 读取文本。"); }
             catch (DecoderFallbackException error) { throw new InvalidDataException("无法识别 NC 文本编码，请使用 UTF-8、UTF-16、UTF-32 或 GB18030。", error); }
         }
     }

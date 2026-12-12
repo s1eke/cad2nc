@@ -11,12 +11,13 @@ public sealed class NcSourceLines : IReadOnlyList<string>
 
     internal NcSourceLines(string source, bool includeTrailingEmpty, int maxLines, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(source);
         this.source = source;
         var offsets = new List<int>();
         for (var start = 0; start < source.Length;)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (offsets.Count >= maxLines) throw new InvalidDataException("NC 程序超过行数上限。");
+            if (offsets.Count >= maxLines) throw new InvalidDataException($"NC 程序超过 {maxLines / 10000} 万行，暂不能打开。");
             offsets.Add(start);
             var length = source.AsSpan(start).IndexOfAny('\r', '\n');
             if (length < 0) break;

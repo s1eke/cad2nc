@@ -148,26 +148,26 @@ public static partial class NcPlaybackParser
     private static partial Regex PathCommentPattern();
 
     // Generated programs retain the stricter requirement to establish XYZ before cutting.
-    public static NcPlaybackProgram Parse(string code) => ParseCore(code, false, CancellationToken.None, null);
+    public static NcPlaybackProgram Parse(string code) =>
+        ParseCore(new NcSourceLines(code, false, NcPlaybackLimits.MaxGeneratedLines, default), false, default, null);
 
     /// <summary>Strict generated-program parsing with only the configured terminal controller trailer enabled.</summary>
     public static NcPlaybackProgram ParseGenerated(string code, ConversionConfig config) =>
-        ParseGenerated(code, config, CancellationToken.None);
+        ParseGenerated(new NcSourceLines(code, false, NcPlaybackLimits.MaxGeneratedLines, default), config, default);
 
-    internal static NcPlaybackProgram ParseGenerated(string code, ConversionConfig config, CancellationToken token)
+    internal static NcPlaybackProgram ParseGenerated(NcSourceLines lines, ConversionConfig config, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(config);
         config.Validate();
-        return ParseCore(code, false, token, null, config.Machine.EmitM17);
+        return ParseCore(lines, false, token, null, config.Machine.EmitM17);
     }
 
-    internal static NcPlaybackProgram ParseExternal(string code, CancellationToken token, List<NcNotice> notices)
-        => ParseCore(code, true, token, notices);
+    internal static NcPlaybackProgram ParseExternal(NcSourceLines lines, CancellationToken token, List<NcNotice> notices)
+        => ParseCore(lines, true, token, notices);
 
-    private static NcPlaybackProgram ParseCore(string code, bool external, CancellationToken token, List<NcNotice>? notices,
+    private static NcPlaybackProgram ParseCore(NcSourceLines lines, bool external, CancellationToken token, List<NcNotice>? notices,
         bool generatedM17 = false)
     {
-        ArgumentNullException.ThrowIfNull(code);
         var motions = ImmutableArray.CreateBuilder<NcMotion>();
         double? x = null, y = null, z = null, feed = null;
         NcPosition? initial = null;
@@ -185,28 +185,25 @@ public static partial class NcPlaybackParser
         var words = new List<(char Letter, double Value)>(16);
         var letterValues = new double[26];
         var commentScratch = new StringBuilder(160);
-        var maxLines = external ? NcPlaybackLimits.MaxLines : NcPlaybackLimits.MaxGeneratedLines;
         var maxMotions = external ? NcPlaybackLimits.MaxMotions : NcPlaybackLimits.MaxGeneratedMotions;
 
-        using var reader = new StringReader(code);
-        string? raw; var lineIndex = -1;
-        while ((raw = reader.ReadLine()) is not null)
+        // Reuse one callback for the entire file. The line index is captured for diagnostics.
+        var lineIndex = 0;
+        Action<string> onComment = comment =>
+        {
+            var match = PathCommentPattern().Match(comment);
+            if (!match.Success) return;
+            if (!int.TryParse(match.Groups[1].Value, Invariant, out pathNumber) || pathNumber < 1 ||
+                !int.TryParse(match.Groups[2].Value, Invariant, out passNumber) || passNumber < 1 ||
+                !int.TryParse(match.Groups[3].Value, Invariant, out passCount) || passCount < passNumber)
+                throw GCodeLexer.Error(lineIndex, "轮廓或分层编号无效。");
+            pathLabel = match.Groups[4].Value;
+            operationNumber++;
+        };
+        for (; lineIndex < lines.Count; lineIndex++)
         {
             token.ThrowIfCancellationRequested();
-            lineIndex++;
-            if (lineIndex >= maxLines) throw GCodeLexer.Error(lineIndex, "程序超过播放行数上限。");
-
-            var block = GCodeLexer.StripCommentsSpan(raw, lineIndex, commentScratch, ended ? null : comment =>
-            {
-                var match = PathCommentPattern().Match(comment);
-                if (!match.Success) return;
-                if (!int.TryParse(match.Groups[1].Value, Invariant, out pathNumber) || pathNumber < 1 ||
-                    !int.TryParse(match.Groups[2].Value, Invariant, out passNumber) || passNumber < 1 ||
-                    !int.TryParse(match.Groups[3].Value, Invariant, out passCount) || passCount < passNumber)
-                    throw GCodeLexer.Error(lineIndex, "轮廓或分层编号无效。");
-                pathLabel = match.Groups[4].Value;
-                operationNumber++;
-            });
+            var block = GCodeLexer.StripCommentsSpan(lines.GetSpan(lineIndex), lineIndex, commentScratch, ended ? null : onComment);
             if (block.Length == 0 || (block.Length == 1 && block[0] == '%')) continue;
             if (ended) throw GCodeLexer.Error(lineIndex, "程序结束后仍有程序指令。");
 

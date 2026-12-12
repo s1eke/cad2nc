@@ -24,8 +24,8 @@ public sealed class NcProgramResult
         MachineCode = emitted.MachineCode;
         token.ThrowIfCancellationRequested();
         NcGenerator.StrictAscii.GetByteCount(MachineCode);
-        Playback = NcPlaybackParser.ParseGenerated(Code, plan.Config, token);
         Lines = new NcSourceLines(Code, true, NcPlaybackLimits.MaxGeneratedLines, token);
+        Playback = NcPlaybackParser.ParseGenerated(Lines, plan.Config, token);
 
         var controller = emitted.Playback;
         if (Playback.InitialPosition != controller.InitialPosition ||

@@ -31,12 +31,11 @@ internal static class GCodeLexer
     /// Avoids allocating a <see cref="StringBuilder"/> or new <see cref="string"/> when the line has no comment markers.
     /// </summary>
     public static ReadOnlySpan<char> StripCommentsSpan(
-        string raw,
+        ReadOnlySpan<char> span,
         int lineIndex,
         StringBuilder scratch,
         Action<string>? onComment = null)
     {
-        var span = raw.AsSpan();
         var marker = span.IndexOfAny('(', ')', ';');
         if (marker < 0) return span.Trim();
 

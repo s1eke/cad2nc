@@ -47,6 +47,18 @@ public sealed class NcDocumentReaderTests : IDisposable
     }
 
     [Fact]
+    public void MixedLineEndingsPreserveEmptyRowsAndZeroBasedMotionLocations()
+    {
+        const string code = "G21 G90 G17\r\n\rG00 X1 Y1 Z3\n(中文)\rG01 X10 Y5 F400\r\nM30\n";
+        var document = NcDocumentReader.Parse(code);
+        Assert.IsType<NcSourceLines>(document.Lines);
+        Assert.Equal(["G21 G90 G17", "", "G00 X1 Y1 Z3", "(中文)", "G01 X10 Y5 F400", "M30"], document.Lines);
+        Assert.Equal(4, Assert.Single(document.Program!.Motions).LineIndex);
+        Assert.Equal(4, document.Parameters.Single(p => p.Name == "进给 F").LineIndex);
+        Assert.Equal(code, document.Code);
+    }
+
+    [Fact]
     public void FullCircleAndHelixUseAnalyticBoundsAndZInterpolation()
     {
         var document = NcDocumentReader.Parse("G0 X10 Y0 Z0\nG3 I-10 J0 Z-10 F60");

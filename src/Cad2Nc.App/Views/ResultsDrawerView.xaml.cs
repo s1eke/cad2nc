@@ -3,7 +3,6 @@ using System.Diagnostics;
 using Cad2Nc.Application;
 using Cad2Nc.Application.ViewModels;
 using Cad2Nc.Core;
-using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -24,7 +23,7 @@ public sealed partial class ResultsDrawerView : UserControl
     private bool _syncingPlayback;
     private bool _syncingRoute;
     private IReadOnlyList<string>? _shownNcLines;
-    private NcPreviewRow[] _ncRows = [];
+    private NcPreviewRows? _ncRows;
     private Brush? _activeNcBrush, _activeNcMarkerBrush, _clearNcBrush;
     private int _activeNcLine = -1;
     private long _lastNcScroll;
@@ -148,9 +147,10 @@ public sealed partial class ResultsDrawerView : UserControl
         _activeNcBrush ??= new SolidColorBrush(ColorHelper.FromArgb(0x26, 0xFF, 0xFA, 0x00));
         _activeNcMarkerBrush ??= new SolidColorBrush(ColorHelper.FromArgb(0xFF, 0xFF, 0xFA, 0x00));
         _clearNcBrush ??= new SolidColorBrush(Colors.Transparent);
-        _ncRows = lines.Select((code, index) => new NcPreviewRow(code, index + 1, _activeNcBrush, _activeNcMarkerBrush, _clearNcBrush)).ToArray();
+        _ncRows = new NcPreviewRows(lines, _activeNcBrush, _activeNcMarkerBrush, _clearNcBrush);
         _activeNcLine = -1;
         NcList.ItemsSource = _ncRows;
+        UpdatePlaybackSliderAndHighlight();
     }
 
     private void SyncBatchList()
@@ -207,11 +207,10 @@ public sealed partial class ResultsDrawerView : UserControl
         var line = frame?.Motion.LineIndex ?? -1;
         if (line != _activeNcLine)
         {
-            if (_activeNcLine >= 0 && _activeNcLine < _ncRows.Length) _ncRows[_activeNcLine].IsActive = false;
+            _ncRows?.Highlight(line);
             _activeNcLine = line;
-            if (line >= 0 && line < _ncRows.Length)
+            if (_ncRows is not null && line >= 0 && line < _ncRows.Count)
             {
-                _ncRows[line].IsActive = true;
                 if (ReviewPanel.Visibility == Visibility.Visible && ReferenceEquals(ResultTabs.SelectedItem, NcCodeTab))
                 {
                     var timestamp = Environment.TickCount64;
@@ -310,25 +309,4 @@ public sealed partial class ResultsDrawerView : UserControl
 
     private void CloseResults_Click(object sender, RoutedEventArgs e) => CloseDrawerRequested?.Invoke(this, EventArgs.Empty);
     private void ExpandResults_Click(object sender, RoutedEventArgs e) => ExpandToggleRequested?.Invoke(this, EventArgs.Empty);
-}
-
-public sealed class NcPreviewRow(string code, int lineNumber, Brush activeBrush, Brush markerBrush, Brush clearBrush) : ObservableObject
-{
-    private bool active;
-    public string Code { get; } = code;
-    public int LineNumber { get; } = lineNumber;
-    public bool IsActive
-    {
-        get => active;
-        set
-        {
-            if (SetProperty(ref active, value))
-            {
-                OnPropertyChanged(nameof(ActiveBackground));
-                OnPropertyChanged(nameof(ActiveMarkerBrush));
-            }
-        }
-    }
-    public Brush ActiveBackground => IsActive ? activeBrush : clearBrush;
-    public Brush ActiveMarkerBrush => IsActive ? markerBrush : clearBrush;
 }
