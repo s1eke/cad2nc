@@ -169,6 +169,8 @@ try {
     if ($PortableZip) {
         $archive = $output.TrimEnd('\','/') + '-win-x64.zip'
         Compress-Archive -Path (Join-Path $output '*') -DestinationPath $archive -Force
+        $portableHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+        [IO.File]::WriteAllText($archive + '.sha256', "$portableHash  $([IO.Path]::GetFileName($archive))`n", [Text.UTF8Encoding]::new($false))
     }
     $sourceStage = Join-Path $projectRoot ('build/source-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force -Path $sourceStage | Out-Null
@@ -197,7 +199,11 @@ finally {
     }
     foreach ($tempPath in @($stage, $smokeNc, $smokeJson, $installerStage, $sourceStage)) {
         if ($tempPath -and (Test-Path -LiteralPath $tempPath)) {
-            Remove-Item -LiteralPath $tempPath -Recurse -Force -ErrorAction SilentlyContinue
+            $resolved = [IO.Path]::GetFullPath($tempPath)
+            if ([IO.Path]::GetDirectoryName($resolved) -ne (Join-Path $projectRoot 'build')) {
+                throw "Unexpected build scratch path: $resolved"
+            }
+            Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
     if ($backup -and $outputReplaced -and (Test-Path -LiteralPath $backup)) {
