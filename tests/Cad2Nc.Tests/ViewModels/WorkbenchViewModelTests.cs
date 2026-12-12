@@ -45,6 +45,50 @@ public sealed class WorkbenchViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task LargeDocumentPublishesSnapshotsAndKeepsViewportChangesLocal()
+    {
+        var doc = SingleBoardDocument() with
+        {
+            Contours = [.. Enumerable.Range(0, 2000).Select(i => Rectangle($"P{i}", "parts", i * 10, 0, 5, 5))]
+        };
+        var (vm, session, _) = CreateVm(doc);
+        using var disposeSession = session;
+        using var disposeVm = vm;
+        int adds = 0, resets = 0, changes = 0, layouts = 0, focus = 0;
+        vm.FilteredContours.CollectionChanged += (_, e) =>
+        {
+            if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset) resets++;
+            else adds++;
+        };
+        vm.SelectedContourIds.CollectionChanged += (_, _) => focus++;
+        vm.PropertyChanged += (_, _) => changes++;
+        session.LayoutChanged += (_, _) => layouts++;
+        await session.LoadCadAsync(doc.SourcePath);
+        Assert.Equal(2000, vm.FilteredContours.Count);
+        Assert.Equal(0, adds);
+        Assert.Equal(1, resets);
+        vm.SetSelectedContours(session.Contours.Select(r => r.Id));
+        Assert.Equal(1, focus);
+        var selection = session.CurrentSelection;
+        changes = 0;
+        session.Contours[0].IsIncluded = false;
+        Assert.True(selection["P0"].Included);
+        Assert.False(session.CurrentSelection["P0"].Included);
+        Assert.Equal(1999, vm.IncludedContourCount);
+        Assert.Equal(1, resets);
+        Assert.InRange(changes, 1, 200);
+        changes = 0;
+        for (var x = 0; x < 60; x++) session.CurrentView = session.CurrentView with { HasViewport = true, CenterX = x };
+        Assert.Equal(0, changes);
+        Assert.Equal(0, layouts);
+        session.CurrentView = session.CurrentView with { LeftWidth = 300 };
+        Assert.Equal(1, layouts);
+        session.Undo();
+        Assert.True(session.CurrentSelection["P0"].Included);
+        Assert.Equal(2000, vm.IncludedContourCount);
+    }
+
+    [Fact]
     public async Task AmbiguousDraftStopsGeneratedOutputAndSurvivesModeSwitch()
     {
         var (vm, session, _) = CreateVm();

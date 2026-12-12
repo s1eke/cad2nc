@@ -96,7 +96,6 @@ public sealed partial class ResultsDrawerView : UserControl
             var elapsed = now - _lastPlaybackTick;
             _lastPlaybackTick = now;
             _viewModel.Playback.Advance(elapsed);
-            UpdatePlaybackSliderAndHighlight();
         };
         return timer;
     }
@@ -106,8 +105,6 @@ public sealed partial class ResultsDrawerView : UserControl
         if (_viewModel is null) return;
         if (e.PropertyName == nameof(WorkbenchViewModel.ActiveResultRoute))
             SyncSelectedTab();
-        else if (e.PropertyName is nameof(WorkbenchViewModel.PlaybackState) or nameof(WorkbenchViewModel.IsBatchMode))
-            UpdatePlaybackSliderAndHighlight();
     }
 
     private void Session_PropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -139,7 +136,7 @@ public sealed partial class ResultsDrawerView : UserControl
         }
         if (e.PropertyName == nameof(NcPlaybackController.Program))
             PlaybackProgramChanged?.Invoke(this, EventArgs.Empty);
-        UpdatePlaybackSliderAndHighlight();
+        if (e.PropertyName == nameof(NcPlaybackController.Frame)) UpdatePlaybackSliderAndHighlight();
     }
 
     private void SyncNcLines()
@@ -233,7 +230,6 @@ public sealed partial class ResultsDrawerView : UserControl
         if (_syncingPlayback || _viewModel is null || !_viewModel.Session.CanPlay) return;
         _viewModel.Playback.Pause();
         _viewModel.Playback.Seek(e.NewValue / 100d);
-        UpdatePlaybackSliderAndHighlight();
     }
 
     private void NcLine_Click(object sender, ItemClickEventArgs e)

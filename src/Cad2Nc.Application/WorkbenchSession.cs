@@ -88,7 +88,14 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
     public BatchNcProgram? SelectedBatchProgram => selectedBatchProgram;
     public string? SelectedBatchSheetId => selectedBatchProgram?.SheetContourId;
     public bool IsBatchMode => batchResult is not null;
-    public ObservableCollection<ContourRow> Contours { get; } = [];
+    private readonly SnapshotCollection<ContourRow> contours = [];
+    private ImmutableDictionary<string, ContourSelection> selectionSnapshot = ImmutableDictionary<string, ContourSelection>.Empty;
+    public ObservableCollection<ContourRow> Contours => contours;
+    public long InclusionVersion { get; private set; }
+
+    // One notification for consumers that need a coherent state (including derived commands).
+    public event EventHandler? StateCommitted;
+    public event EventHandler? LayoutChanged;
     public ObservableCollection<Diagnostic> Diagnostics { get; } = [];
     public IReadOnlyList<string> NcLines { get; private set; } = Array.Empty<string>();
     public ConversionConfig Config => config;
@@ -144,7 +151,13 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
             ObjectDisposedException.ThrowIf(disposed, this);
             ArgumentNullException.ThrowIfNull(value);
             var sanitized = value.Sanitize();
-            if (SetProperty(ref view, sanitized)) Store.LastView = view;
+            var previous = view;
+            if (!SetProperty(ref view, sanitized)) return;
+            Store.LastView = view;
+            // Pan and zoom already update the canvas. Do not rebuild its scene or the sidebars.
+            if (sanitized != (previous with { CenterX = sanitized.CenterX, CenterY = sanitized.CenterY,
+                    Scale = sanitized.Scale, HasViewport = sanitized.HasViewport }))
+                LayoutChanged?.Invoke(this, EventArgs.Empty);
         }
     }
 
@@ -331,8 +344,10 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
 
     private void RowChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(ContourRow.IsIncluded) or nameof(ContourRow.Side))
-            CommitEdit();
+        if (sender is not ContourRow row || e.PropertyName is not (nameof(ContourRow.IsIncluded) or nameof(ContourRow.Side))) return;
+        if (e.PropertyName == nameof(ContourRow.IsIncluded)) InclusionVersion++;
+        selectionSnapshot = selectionSnapshot.SetItem(row.Id, new ContourSelection(row.IsIncluded, row.Side));
+        CommitEdit();
     }
 
     private void CommitEdit()
@@ -458,20 +473,24 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
             view = (Store.LastView with { HasViewport = false, Theme = Store.Theme }).Sanitize();
             Store.LastView = view;
             var selection = Document.DefaultSelection;
+            var savedContours = task?.Contours.ToDictionary(c => c.Id, StringComparer.Ordinal);
             bool taskMatches = task is not null && task.SourceHash == Document.SourceHash
                 && task.Contours.Length == Document.Contours.Length
-                && Document.Contours.All(c => task.Contours.Any(s => s.Id == c.Id && s.Fingerprint == c.Fingerprint));
+                && Document.Contours.All(c => savedContours!.TryGetValue(c.Id, out var saved) && saved.Fingerprint == c.Fingerprint);
             if (taskMatches)
             {
                 selection = task!.Contours.ToImmutableDictionary(c => c.Id, c => new ContourSelection(c.Included, c.Side));
                 workpiece = task.Workpiece;
             }
+            selectionSnapshot = selection;
+            var rows = new List<ContourRow>(Document.Contours.Length);
             foreach (var contour in Document.Contours)
             {
                 var row = new ContourRow(contour, selection[contour.Id]);
                 row.PropertyChanged += RowChanged;
-                Contours.Add(row);
+                rows.Add(row);
             }
+            contours.Replace(rows);
             EnsureSheetSetup(!taskMatches);
             if (task is not null && !taskMatches)
                 taskDiagnostics.Add(new("task.source_changed", "图纸内容或轮廓标识已变化，已重置加工选择、加工侧和本图原点。", DiagnosticSeverity.Warning));
@@ -962,8 +981,7 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
             throw new ArgumentException("配置参数须为有限数值", nameof(value));
     }
 
-    private ImmutableDictionary<string, ContourSelection> Selection() =>
-        Contours.ToImmutableDictionary(c => c.Id, c => new ContourSelection(c.IsIncluded, c.Side));
+    private ImmutableDictionary<string, ContourSelection> Selection() => selectionSnapshot;
 
     private EditSnapshot Capture() => new(
         config,
@@ -983,7 +1001,8 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
     private void ClearRows()
     {
         foreach (var row in Contours) row.PropertyChanged -= RowChanged;
-        Contours.Clear();
+        selectionSnapshot = ImmutableDictionary<string, ContourSelection>.Empty;
+        contours.Replace([]);
     }
 
     private void NotifyAvailability()
@@ -997,6 +1016,7 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         {
             OnPropertyChanged(name);
         }
+        StateCommitted?.Invoke(this, EventArgs.Empty);
     }
 
     private void NotifyDocument()

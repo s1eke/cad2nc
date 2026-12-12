@@ -142,7 +142,8 @@ public sealed partial class MainWindow : Window
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;
         ViewModel.SelectedContourIds.CollectionChanged += SelectedContourIds_Changed;
         ViewModel.RecoveryNavigationRequested += ViewModel_RecoveryNavigationRequested;
-        _session.PropertyChanged += Session_PropertyChanged;
+        _session.StateCommitted += Session_StateCommitted;
+        _session.LayoutChanged += (_, _) => QueueLayout();
 
         Root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(Root_PointerPressed), handledEventsToo: true);
         Preview.ContourPicked += Canvas_Picked;
@@ -245,7 +246,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void Session_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    private void Session_StateCommitted(object? sender, EventArgs e)
     {
         var docChanged = !ReferenceEquals(_trackedDocument, _session.Document);
         var ncChanged = !ReferenceEquals(_trackedNcDocument, _session.NcDocument);

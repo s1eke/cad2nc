@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using System.Collections.ObjectModel;
-using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Globalization;
 using Cad2Nc.Core;
@@ -64,8 +63,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
         AvailableLayers.Add(AllLayersLabel);
         uiState = WorkbenchUiState.Create(Session, 0, 0, null);
 
-        Session.PropertyChanged += OnSessionPropertyChanged;
-        Session.Contours.CollectionChanged += OnContoursCollectionChanged;
+        Session.StateCommitted += OnSessionCommitted;
         Session.Playback.PropertyChanged += OnPlaybackPropertyChanged;
         Gate.PropertyChanged += OnGatePropertyChanged;
 
@@ -83,9 +81,12 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     public UserStore Store => Session.Store;
     public NcPlaybackController Playback => Session.Playback;
 
-    public ObservableCollection<ContourRow> FilteredContours { get; } = [];
+    private readonly SnapshotCollection<ContourRow> filtered = [];
+    private readonly SnapshotCollection<string> selectedIds = [];
+    private bool resettingFilters;
+    public ObservableCollection<ContourRow> FilteredContours => filtered;
     public ObservableCollection<string> AvailableLayers { get; } = [];
-    public ObservableCollection<string> SelectedContourIds { get; } = [];
+    public ObservableCollection<string> SelectedContourIds => selectedIds;
     public ObservableCollection<DiagnosticGroupItem> DiagnosticGroups { get; } = [];
 
     // Document & chrome state
@@ -561,15 +562,13 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     public void SetSelectedContours(IEnumerable<string> ids)
     {
         ArgumentNullException.ThrowIfNull(ids);
+        var selection = ids.Distinct(StringComparer.Ordinal).ToArray();
+        if (selectedIds.SequenceEqual(selection)) return;
         selectedContourIdSet.Clear();
-        SelectedContourIds.Clear();
-        foreach (var id in ids)
-        {
-            if (selectedContourIdSet.Add(id))
-                SelectedContourIds.Add(id);
-        }
+        selectedContourIdSet.UnionWith(selection);
         foreach (var row in Session.Contours)
             row.IsFocused = selectedContourIdSet.Contains(row.Id);
+        selectedIds.Replace(selection);
         OnPropertyChanged(nameof(HasSelectedContours));
         NotifySelectionProjections();
         NotifyContourCommandsCanExecuteChanged();
@@ -680,9 +679,15 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ClearContourFilters()
     {
-        ContourSearchText = "";
-        SelectedLayerFilter = AllLayersLabel;
-        ShowToolpathOrder = false;
+        resettingFilters = true;
+        try
+        {
+            ContourSearchText = "";
+            SelectedLayerFilter = AllLayersLabel;
+            ShowToolpathOrder = false;
+        }
+        finally { resettingFilters = false; }
+        ApplyContourFilter();
     }
 
     [RelayCommand(CanExecute = nameof(CanModifySelectedContours))]
@@ -1013,28 +1018,25 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
         { ShowNotice(failureTitle, error.Message, NoticeSeverity.Warning); }
     }
 
-    private void OnSessionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    private void OnSessionCommitted(object? sender, EventArgs e)
     {
         if (disposed) return;
         Gate.IsSessionBusy = Session.IsBusy;
         SynchronizeFromSession(forceDocumentRefresh: false);
     }
 
-    private void OnContoursCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        if (disposed) return;
-        SyncContoursEditable();
-        ApplyContourFilter();
-        OnPropertyChanged(nameof(IncludedContourCount));
-        OnPropertyChanged(nameof(TotalContourCount));
-        OnPropertyChanged(nameof(SelectionSummaryText));
-        NotifySelectionProjections();
-    }
-
     private void OnPlaybackPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (disposed) return;
+        if (disposed || e.PropertyName is nameof(NcPlaybackController.PositionSeconds)
+            or nameof(NcPlaybackController.Progress) or nameof(NcPlaybackController.CanPlay)) return;
         RefreshPlaybackState();
+        if (e.PropertyName == nameof(NcPlaybackController.Frame))
+        {
+            OnPropertyChanged(nameof(PlaybackProgressPercent));
+            OnPropertyChanged(nameof(PlaybackStatusText));
+            OnPropertyChanged(nameof(PlaybackPositionText));
+            return;
+        }
         NotifyPlaybackProjections();
         TogglePlaybackCommand.NotifyCanExecuteChanged();
         ResetPlaybackCommand.NotifyCanExecuteChanged();
@@ -1042,7 +1044,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
 
     private void OnGatePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (disposed) return;
+        if (disposed || e.PropertyName != nameof(UiInteractionGate.IsConfigurationBlocked)) return;
         SyncContoursEditable();
         OnPropertyChanged(nameof(CanEditContours));
         OnPropertyChanged(nameof(AreParametersEnabled));
@@ -1103,9 +1105,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
                 NarrowActivePanel = null;
             }
             RebuildLayersAndSheetChoices();
-            ContourSearchText = "";
-            SelectedLayerFilter = AllLayersLabel;
-            ApplyContourFilter();
+            ClearContourFilters();
         }
 
         if (ShowToolpathOrder && !Session.CanExport)
@@ -1199,6 +1199,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
 
     public void ApplyContourFilter()
     {
+        if (resettingFilters) return;
         var query = ContourSearchText.Trim();
         var layer = SelectedLayerFilter;
         var filterByLayer = !string.IsNullOrEmpty(layer) && !string.Equals(layer, AllLayersLabel, StringComparison.Ordinal);
@@ -1222,9 +1223,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
         IsFilteringContours = true;
         try
         {
-            FilteredContours.Clear();
-            foreach (var row in rows)
-                FilteredContours.Add(row);
+            filtered.Replace(rows.ToArray());
         }
         finally
         {
@@ -1509,8 +1508,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     {
         if (disposed) return;
         disposed = true;
-        Session.PropertyChanged -= OnSessionPropertyChanged;
-        Session.Contours.CollectionChanged -= OnContoursCollectionChanged;
+        Session.StateCommitted -= OnSessionCommitted;
         Session.Playback.PropertyChanged -= OnPlaybackPropertyChanged;
         Gate.PropertyChanged -= OnGatePropertyChanged;
     }

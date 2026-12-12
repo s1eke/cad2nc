@@ -18,7 +18,7 @@ internal sealed class CadSceneBuilder
     private NcPlaybackProgram? _sceneGeneratedPlayback;
     private WorkpieceSetup? _sceneWorkpiece;
     private OriginMode? _sceneOriginMode;
-    private string _sceneSelection = "";
+    private long _sceneInclusionVersion;
 
     public ScenePoint DisplayOrigin { get; private set; }
 
@@ -94,9 +94,8 @@ internal sealed class CadSceneBuilder
         var batchResult = session.BatchResult;
         var generatedProgram = session.Playback.Program ??
             (!session.IsBatchMode && ReferenceEquals(_scenePlan, plan) ? _sceneGeneratedPlayback : null);
-        var selection = string.Join(";", session.Contours.Where(c => c.IsIncluded).Select(c => c.Id));
         if (!fit && ReferenceEquals(_sceneDocument, document) && ReferenceEquals(_scenePlan, plan) &&
-            ReferenceEquals(_sceneBatchResult, batchResult) && selection == _sceneSelection &&
+            ReferenceEquals(_sceneBatchResult, batchResult) && session.InclusionVersion == _sceneInclusionVersion &&
             ReferenceEquals(_sceneGeneratedPlayback, generatedProgram) && _sceneWorkpiece == session.Workpiece &&
             _sceneOriginMode == session.Config.OriginMode)
         {
@@ -106,7 +105,7 @@ internal sealed class CadSceneBuilder
         _sceneDocument = document;
         _scenePlan = plan;
         _sceneBatchResult = batchResult;
-        _sceneSelection = selection;
+        _sceneInclusionVersion = session.InclusionVersion;
         _sceneGeneratedPlayback = generatedProgram;
         _sceneWorkpiece = session.Workpiece;
         _sceneOriginMode = session.Config.OriginMode;
