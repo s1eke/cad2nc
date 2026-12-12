@@ -14,7 +14,7 @@ screenshots still require visual review.
 [CmdletBinding()]
 param(
     [string]$Executable = 'dist/CAD2NC/CAD2NC.exe',
-    [string]$Drawing = 'tests/fixtures/clean_mm.dxf'
+    [string]$Drawing = 'tests/fixtures/workbench_mm.dxf'
 )
 
 Set-StrictMode -Version Latest
@@ -218,9 +218,9 @@ function Check-CommandBar([int]$WidthDip, [string]$Theme) {
 function Check-WideWorkbench([int]$WidthDip, [string]$Theme) {
     Check (Is-Visible 'ContourList') "$WidthDip DIP $Theme shows the contour inspector"
     Check ((Is-Visible 'FitCanvasButton') -and (Is-Visible 'PlaybackButton')) "$WidthDip DIP $Theme shows the canvas and playback"
-    Check (Is-Visible 'DiameterBox') "$WidthDip DIP $Theme shows the parameter inspector"
+    Check (Is-Visible 'RightPanel') "$WidthDip DIP $Theme shows the parameter inspector"
     Check (-not (Is-Visible 'CompactNavigation')) "$WidthDip DIP $Theme hides compact navigation"
-    $left = Bounds 'ContourList'; $right = Bounds 'DiameterBox'; $scale = Scale
+    $left = Bounds 'ContourList'; $right = Bounds 'RightPanel'; $scale = Scale
     $canvasSpan = ($right.Left - $left.Right) / $scale
     Check ($canvasSpan -ge 500) "$WidthDip DIP $Theme preserves at least 500 DIP between the inspectors (measured interior gap $([Math]::Round($canvasSpan, 1)) DIP)"
 }
@@ -262,10 +262,10 @@ function Check-CentralResults {
 function Check-MediumWorkbench([int]$WidthDip, [string]$Theme) {
     Check (Is-Visible 'FitCanvasButton') "$WidthDip DIP $Theme keeps the canvas visible"
     Check (-not (Is-Visible 'CompactNavigation')) "$WidthDip DIP $Theme hides compact navigation"
-    $visibleInspectors = @(@('ContourList', 'DiameterBox') | Where-Object { Is-Visible $_ })
+    $visibleInspectors = @(@('ContourList', 'RightPanel') | Where-Object { Is-Visible $_ })
     Check ($visibleInspectors.Count -eq 1) "$WidthDip DIP $Theme shows exactly one inspector beside the canvas"
-    if (Is-Visible 'ContourList') { Invoke-Id 'ShowRightButton'; $expected = 'DiameterBox'; $hidden = 'ContourList' }
-    else { Invoke-Id 'ShowLeftButton'; $expected = 'ContourList'; $hidden = 'DiameterBox' }
+    if (Is-Visible 'ContourList') { Invoke-Id 'ShowRightButton'; $expected = 'RightPanel'; $hidden = 'ContourList' }
+    else { Invoke-Id 'ShowLeftButton'; $expected = 'ContourList'; $hidden = 'RightPanel' }
     Wait-Until { (Is-Visible $expected) -and -not (Is-Visible $hidden) } 'Medium inspector switches'
     Check ((Is-Visible 'FitCanvasButton') -and (Is-Visible $expected) -and -not (Is-Visible $hidden)) "$WidthDip DIP $Theme switches inspectors without hiding the canvas"
 }
@@ -276,14 +276,14 @@ function Check-NarrowWorkbench([int]$WidthDip, [string]$Theme) {
     foreach ($scenario in @(
         @{ button = 'PreviewPanelButton'; probe = 'FitCanvasButton' },
         @{ button = 'ContoursPanelButton'; probe = 'ContourList' },
-        @{ button = 'ParametersPanelButton'; probe = 'DiameterBox' },
+        @{ button = 'ParametersPanelButton'; probe = 'RightPanel' },
         @{ button = 'ResultsPanelButton'; probe = 'ResultsTitle' }
     )) {
         if ((Toggle-State $scenario.button) -ne [Windows.Automation.ToggleState]::On) { Invoke-Id $scenario.button }
         Wait-Until { Is-Visible $scenario.probe } "$($scenario.button) view appears"
         $selected = @($buttons | Where-Object { (Toggle-State $_) -eq [Windows.Automation.ToggleState]::On })
         Check ($selected.Count -eq 1 -and $selected[0] -eq $scenario.button) "$WidthDip DIP $Theme $($scenario.button) is the only selected compact view"
-        $otherProbes = @('FitCanvasButton', 'ContourList', 'DiameterBox', 'ResultsTitle') | Where-Object { $_ -ne $scenario.probe }
+        $otherProbes = @('FitCanvasButton', 'ContourList', 'RightPanel', 'ResultsTitle') | Where-Object { $_ -ne $scenario.probe }
         Check (@($otherProbes | Where-Object { Is-Visible $_ }).Count -eq 0) "$WidthDip DIP $Theme $($scenario.button) hides the other work views"
     }
     Invoke-Id 'PreviewPanelButton'
@@ -369,7 +369,11 @@ try {
 
     Resize-Owned 1440 940
     Invoke-Id 'GenerateButton'
-    Wait-Until { $button = Find-Id 'ExportButton'; $null -ne $button -and $button.Current.IsEnabled -and (Find-Id 'PlaybackButton').Current.IsEnabled } 'Clean fixture generation succeeds'
+    Wait-Until {
+        $button = Find-Id 'ExportButton'
+        $playback = Find-Id 'PlaybackButton'
+        $null -ne $button -and $button.Current.IsEnabled -and $null -ne $playback -and $playback.Current.IsEnabled
+    } 'Clean fixture generation succeeds'
     Check (-not (Is-Visible 'ResultsTitle')) '1440 DIP clean success keeps the results drawer collapsed'
     Check ((Find-Id 'GenerateButton').Current.Name -eq '重新生成') 'Successful generation changes the generation command to 重新生成'
     Check ((Find-Id 'OpenResultsButton').Current.IsEnabled) 'Clean success exposes 查看结果 without opening it'

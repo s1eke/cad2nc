@@ -254,7 +254,7 @@ New-Item -ItemType Directory -Path $settingsDirectory -Force | Out-Null
 $data = [ordered]@{ schemaVersion = 1; advancedMode = $true; lastConfig = @{ tool = @{}; machining = @{} }; lastView = @{ leftWidth = 280; rightWidth = 360 }; theme = 'Dark'; presets = @(); recentTasks = @(); taskDirectory = $taskDirectory; ncDirectory = $ncDirectory }
 $data | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $settingsPath -Encoding utf8
 $dxf = Join-Path $qa '中文 验收板.DXF'
-Copy-Item -LiteralPath (Join-Path $workspace 'tests/fixtures/smoke_mm.dxf') -Destination $dxf
+Copy-Item -LiteralPath (Join-Path $workspace 'tests/fixtures/workbench_mm.dxf') -Destination $dxf
 $initial = $dxf
 if ($Dwg) {
     $initial = Join-Path $qa '中文 异型板.DWG'
@@ -278,6 +278,10 @@ try {
     Capture '01-direct-task.png'
     Open-ThroughActivation $initialTask
     Wait-Imported ([IO.Path]::GetFileName($initial))
+    Wait-Until {
+        $title = Find-Id 'DocumentTitle'
+        $null -ne $title -and $title.Current.Name.Contains([IO.Path]::GetFileNameWithoutExtension($initialTask))
+    } 'Reopened task title matches the saved file'
     Assert-Check ($null -eq (Find-Name '导入失败')) 'Task reopens its referenced CAD successfully'
 
     if ($Dwg) {

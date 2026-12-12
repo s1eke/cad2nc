@@ -103,7 +103,7 @@ $version = (./scripts/release_metadata.ps1).Version
 ./scripts/test_workbench_storage.ps1 -NativePickers
 ```
 
-布局检查会切换应用明暗主题并测量实际客户区、侧栏和结果区。存储检查验证中文文件名、任务重开、同名覆盖、另存为和目录设置。未指定 -NativePickers 时仅验证系统选择器的打开与取消，跳过填写和提交。测试要求独立交互式桌面，建议在一次性 Windows 虚拟机中运行。
+两项检查使用 ACadSharp 写出的 workbench_mm.dxf，含 1220×2745 mm 母板和 348×900 mm 零件，匹配默认母板原点。布局检查会切换应用明暗主题并测量实际客户区、侧栏和结果区。存储检查验证中文文件名、任务重开、同名覆盖、另存为和目录设置。未指定 -NativePickers 时仅验证系统选择器的打开与取消，跳过填写和提交。测试要求独立交互式桌面，建议在一次性 Windows 虚拟机中运行。
 
 ## 历史 UI 验证工具
 
