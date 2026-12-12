@@ -417,7 +417,7 @@ try {
         if ($width -ge 1200) { Check-WideWorkbench $width 'Light' }
         elseif ($width -ge 900) { Check-MediumWorkbench $width 'Light' }
         else { Check-NarrowWorkbench $width 'Light' }
-        Check ((Find-Id 'ExportButton').Current.IsEnabled) "$width DIP round trip preserves output eligibility"
+        Check ((Is-Visible 'ExportButton') -and (Find-Id 'ExportButton').Current.IsEnabled) "$width DIP round trip preserves a visible and enabled export command"
     }
     Capture '1200-light-boundary-return.png'
     Check-ShortContourDetails

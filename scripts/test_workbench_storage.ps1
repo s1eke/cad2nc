@@ -55,6 +55,10 @@ public static class StorageQaNative {
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wparam, string text);
+    [DllImport("user32.dll", EntryPoint="SendMessageW")] public static extern IntPtr SendEditMessage(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam);
+    [DllImport("user32.dll", EntryPoint="SendMessageW", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    public static extern IntPtr ReadEditMessage(IntPtr hwnd, uint message, IntPtr wparam, System.Text.StringBuilder text);
+    [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr hwnd);
 }
 '@
 
@@ -194,32 +198,46 @@ function Fill-NativePicker([string]$Path) {
     if (![IO.Path]::GetFullPath($Path).StartsWith($qa + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Picker target is outside the test directory.' }
     Wait-Until { $null -ne (Native-Picker) } 'Native file picker'
     $picker = Native-Picker
+    if ($picker.Current.ProcessId -ne $script:ownedProcess.Id -or !$picker.Current.NativeWindowHandle) { throw 'Unexpected picker owner' }
+    # The address bar also has an edit with ID 1001. Only target the filename host.
+    Wait-Until { $null -ne (Find-Id 'FileNameControlHost' $picker) -or $null -ne (Find-Id '1152' $picker) } 'Filename host is ready'
+    $fileHost = Find-Id 'FileNameControlHost' $picker
     $editCondition = [Windows.Automation.AndCondition]::new(
         [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, '1001'),
         [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ClassNameProperty, 'Edit'))
     Wait-Until {
-        $null -ne $picker.FindFirst([Windows.Automation.TreeScope]::Descendants, $editCondition) -or $null -ne (Find-Id '1152' $picker)
+        ($null -ne $fileHost -and $null -ne $fileHost.FindFirst([Windows.Automation.TreeScope]::Descendants, $editCondition)) -or $null -ne (Find-Id '1152' $picker)
     } 'Filename edit is ready'
-    $edit = $picker.FindFirst([Windows.Automation.TreeScope]::Descendants, $editCondition)
+    $edit = if ($fileHost) { $fileHost.FindFirst([Windows.Automation.TreeScope]::Descendants, $editCondition) }
     if ($null -eq $edit) { $edit = Find-Id '1152' $picker }
     if ($null -eq $edit) { throw 'Native picker filename control is missing' }
     if ($edit.Current.NativeWindowHandle -ne 0) { $edit = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]$edit.Current.NativeWindowHandle) }
     if ($edit.Current.ProcessId -ne $script:ownedProcess.Id) { throw 'Unexpected filename control owner' }
     $value = $null
-    if ($edit.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$value)) { $value.SetValue($Path) }
+    if ($edit.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$value)) {
+        $value.SetValue($Path)
+        Wait-Until { $value.Current.Value -eq $Path } 'Picker value matches the requested QA path'
+    }
     elseif ($edit.Current.NativeWindowHandle -ne 0) {
-        $set = [StorageQaNative]::SendMessage([IntPtr]$edit.Current.NativeWindowHandle, 0x000C, [IntPtr]::Zero, $Path)
-        if ($set -eq [IntPtr]::Zero) { throw 'Native filename WM_SETTEXT failed' }
+        # EM_SETSEL / EM_REPLACESEL notify the dialog of a real edit.
+        $handle = [IntPtr]$edit.Current.NativeWindowHandle
+        [void][StorageQaNative]::SendEditMessage($handle, 0x00B1, [IntPtr]::Zero, [IntPtr]::new(-1))
+        [void][StorageQaNative]::SendMessage($handle, 0x00C2, [IntPtr]::new(1), $Path)
+        $buffer = [Text.StringBuilder]::new(32768)
+        [void][StorageQaNative]::ReadEditMessage($handle, 0x000D, [IntPtr]::new($buffer.Capacity), $buffer)
+        if ($buffer.ToString() -ne $Path) { throw 'Picker did not accept the requested QA path' }
     }
     else { throw 'Native filename control is not editable' }
     $script:pickerCapture++
     Capture ("native-picker-{0:00}.png" -f $script:pickerCapture) ([IntPtr]$picker.Current.NativeWindowHandle)
-    $confirm = [Windows.Automation.AndCondition]::new(
-        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, '1'),
-        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button))
-    $save = $picker.FindFirst([Windows.Automation.TreeScope]::Descendants, $confirm)
-    if ($null -eq $save -or !$save.Current.IsEnabled) { throw 'Native picker confirmation button is unavailable' }
-    Invoke-Element $save
+    # WinUI sometimes projects native buttons as Pane. Verify IDOK and its owner
+    # before addressing WM_COMMAND to this dialog, as in Cancel-NativePicker.
+    $save = Find-Id '1' $picker
+    if ($null -eq $save -or !$save.Current.IsEnabled -or $save.Current.ProcessId -ne $script:ownedProcess.Id -or
+        [StorageQaNative]::GetDlgCtrlID([IntPtr]$save.Current.NativeWindowHandle) -ne 1) { throw 'Native picker IDOK is unavailable' }
+    if (![StorageQaNative]::PostMessage([IntPtr]$picker.Current.NativeWindowHandle, 0x0111, [IntPtr]::new(1), [IntPtr]$save.Current.NativeWindowHandle)) {
+        throw 'The owned picker could not receive IDOK.'
+    }
     Wait-Until { $null -eq (Native-Picker) } 'Native picker closes'
 }
 function Cancel-NativePicker([string]$ReadyId = 'SaveButton') {

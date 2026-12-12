@@ -74,7 +74,9 @@ internal static class TitleBarRegionGeometry
         if (!double.IsFinite(windowWidth) || windowWidth <= 0)
             return 0;
         var safeReserved = double.IsFinite(reservedWidth) ? Math.Max(0, reservedWidth) : 0;
-        var titleMinWidth = windowWidth < 580 ? 48d : windowWidth < 900 ? 108d : 250d;
+        // Give the title extra space only after all four primary commands fit.
+        // Jumping from 108 to 250 at 900 DIP used to hide Export on a wider window.
+        var titleMinWidth = windowWidth < 580 ? 48d : Math.Clamp(windowWidth - safeReserved - 540d, 108d, 250d);
         var available = Math.Max(0, windowWidth - safeReserved - titleMinWidth);
         // Leave room for all five commands and the overflow button when the
         // primary style moves to Export and the Generate caption changes.
