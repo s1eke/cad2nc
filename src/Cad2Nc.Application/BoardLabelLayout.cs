@@ -5,6 +5,18 @@ public readonly record struct BoardLabelLayout(double X, double Y, double Width,
 {
     public const double LabelWidth = 60 / 25.4 * 96;
     public const double LabelHeight = 40 / 25.4 * 96;
+    public const double QrColumnWidth = 88;
+
+    // Return a size in label DIPs before the printable-area Viewbox scales the page.
+    // Include the QR quiet zone in the module count. Preserve the largest possible
+    // symbol if the driver reports no DPI or cannot fit two dots per module.
+    public double QrSide(int modules, uint dpiX, uint dpiY)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(modules);
+        var dotsPerDip = Math.Min(dpiX, dpiY) / 96d * Width / LabelWidth;
+        var dots = Math.Floor(QrColumnWidth * dotsPerDip / modules);
+        return dots >= 2 ? Math.Min(QrColumnWidth, modules * dots / dotsPerDip) : QrColumnWidth;
+    }
 
     public static BoardLabelLayout Fit(double pageWidth, double pageHeight, double x, double y, double width, double height)
     {

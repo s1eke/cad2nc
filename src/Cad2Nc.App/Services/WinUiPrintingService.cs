@@ -106,7 +106,7 @@ internal sealed class WinUiPrintingService(
             Content = currentId is null ? "当前母板（请先在结果列表中选择）" : $"当前母板（{currentId}）",
             IsEnabled = currentId is not null
         };
-        var preview = await BoardLabelPage.CreateAsync(all.Labels[0]);
+        var preview = (await BoardLabelPage.CreateAsync(all.Labels[0])).Root;
         if (viewModel.Gate.IsClosingApproved) return null;
         preview.HorizontalAlignment = HorizontalAlignment.Left;
         var content = new StackPanel { Spacing = 8 };

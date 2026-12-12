@@ -74,17 +74,40 @@ function Invoke-WorkbenchChecks {
             throw 'Distinct boards exported identical programs.'
         }
         Write-Host 'PASS two-board confirmation and independent NC files'
+        Invoke-Id $window $instance 'SimplePrintLabelButton'
+        Start-Sleep -Milliseconds 1200
+        if ($null -eq (Find-WorkbenchName $window '预览（第一张）' -IncludePopup) -or
+            $null -eq (Find-WorkbenchName $window '扫码核对订单' -IncludePopup)) {
+            throw 'The real label preview and QR caption must both be visible.'
+        }
+        Save-Shot $instance 'label-preview.png'
+        Activate-Element (Find-WorkbenchName $window '取消' -IncludePopup)
+        Start-Sleep -Milliseconds 700
+        Write-Host 'PASS multi-board label preview and cancellation before system printing'
         Invoke-Id $window $instance 'ModeSwitchButton'
         Start-Sleep -Milliseconds 700
+        $verified = 0
         foreach ($width in @(899,900,1099,1100,1199,1200)) {
             Resize-Window $instance $width 860
+            $bounds = New-Object Cad2NcDocShotNative2+RECT
+            if (![Cad2NcDocShotNative2]::GetClientRect($instance.Handle, [ref]$bounds)) { throw 'Cannot inspect the workbench client area.' }
+            $dpi = [Cad2NcDocShotNative2]::GetDpiForWindow($instance.Handle)
+            if (!$dpi) { throw 'Cannot inspect the workbench DPI.' }
+            $actual = ($bounds.Right - $bounds.Left) * 96.0 / $dpi
+            if ($actual -lt $width -or $actual -ge $width + 1) {
+                if ($RequireAllWidths) { throw "Requested $width DIP, measured $actual DIP at $dpi DPI." }
+                Write-Host "SKIP $width DIP (the guest limited the client to $actual DIP)"
+                continue
+            }
             $filename = Find-Id $window $instance 'WorkbenchFileHeading'
             if ($null -eq $filename -or $filename.Current.Name -ne [IO.Path]::GetFileName($twoBoards) -or
                 $filename.Current.IsOffscreen -or $filename.Current.BoundingRectangle.Width -le 0) {
                 throw "Missing drawing name at $width DIP."
             }
-            Write-Host "PASS context at $width DIP"
+            Write-Host "PASS context at $actual DIP ($dpi DPI)"
+            $verified++
         }
+        if ($verified -lt 2) { throw 'Not enough room to exercise both sides of the narrow window threshold.' }
         Resize-Window $instance 1440 900
         Invoke-Id $window $instance 'OpenResultsButton'
         Start-Sleep -Milliseconds 1100

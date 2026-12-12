@@ -5,18 +5,21 @@ Captures fresh CAD2NC documentation screenshots from a live Windows desktop.
 Launches dist/CAD2NC/CAD2NC.exe with an isolated temporary CAD2NC_SETTINGS_DIRECTORY and
 clean, generic output paths (no personal username), locates the real WinUIDesktopWin32WindowClass
 HWND (avoiding UAC_InputIndicatorOverlayWnd), and saves crisp PNG screenshots into docs/images/.
-Run with PowerShell 5.1 or PowerShell 7:
-    powershell -ExecutionPolicy Bypass -File scripts/capture_doc_screenshots.ps1
+Run with PowerShell 7:
+    pwsh -File scripts/capture_doc_screenshots.ps1
+Use -CheckWorkbench -RequireAllWidths on a desktop that can fit a 1200 DIP client.
 #>
 [CmdletBinding()]
 param(
     [string]$Executable = 'dist/CAD2NC/CAD2NC.exe',
     [string]$OutputDirectory = 'docs/images',
-    [switch]$CheckWorkbench
+    [switch]$CheckWorkbench,
+    [switch]$RequireAllWidths
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($RequireAllWidths -and !$CheckWorkbench) { throw '-RequireAllWidths requires -CheckWorkbench.' }
 $workspace = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $exe = if ([IO.Path]::IsPathRooted($Executable)) { [IO.Path]::GetFullPath($Executable) } else { [IO.Path]::GetFullPath((Join-Path $workspace $Executable)) }
 $outDir = if ([IO.Path]::IsPathRooted($OutputDirectory)) { [IO.Path]::GetFullPath($OutputDirectory) } else { [IO.Path]::GetFullPath((Join-Path $workspace $OutputDirectory)) }

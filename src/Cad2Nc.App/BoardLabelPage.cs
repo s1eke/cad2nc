@@ -14,20 +14,19 @@ using XamlPath = Microsoft.UI.Xaml.Shapes.Path;
 namespace Cad2Nc.App;
 
 /// <summary>60×40 mm thermal-label visual shared by preview and PrintDocument.</summary>
-internal static class BoardLabelPage
+internal sealed record BoardLabelPage(Grid Root, Image Qr, int Modules)
 {
     // 60×40 mm at 96 DIP/in = 226.77 × 151.18 DIP.
     // Border (2) + Padding (10) leaves 214.77 × 139.18 DIP inner area.
-    // Middle grid has ColumnSpacing 4×2 = 8 DIP, leaving 206.77 DIP across 3 columns:
-    // Col 0 (66) + Col 1 (1* ≈ 76.77) + Col 2 (64) = 206.77 DIP.
+    // With two 3-DIP gutters, the diagram has 54.77 DIPs between text and QR.
     private const double WidthDip = BoardLabelLayout.LabelWidth;
     private const double HeightDip = BoardLabelLayout.LabelHeight;
     private const double IdentityColumnWidth = 66;
-    private const double QrColumnWidth = 64;
-    private const double DiagramWidth = 74;
-    private const double DiagramHeight = 92;
+    private const double QrColumnWidth = BoardLabelLayout.QrColumnWidth;
+    private const double DiagramWidth = 54;
+    private const double DiagramHeight = 102;
 
-    public static async Task<Grid> CreateAsync(BoardLabelInfo label)
+    public static async Task<BoardLabelPage> CreateAsync(BoardLabelInfo label)
     {
         var blackBrush = new SolidColorBrush(Colors.Black);
         var root = new Grid
@@ -52,7 +51,7 @@ internal static class BoardLabelPage
         };
         root.Children.Add(header);
 
-        var middle = new Grid { ColumnSpacing = 4 };
+        var middle = new Grid { ColumnSpacing = 3 };
         middle.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(IdentityColumnWidth) });
         middle.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         middle.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(QrColumnWidth) });
@@ -113,8 +112,12 @@ internal static class BoardLabelPage
         middle.Children.Add(diagram);
 
         var qrPanel = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
-        var qrImage = new Image { Width = 60, Height = 60, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center };
-        qrImage.Source = await CreateQrImageAsync(label.QrPayload);
+        var (source, modules) = await CreateQrImageAsync(label.QrPayload);
+        var qrImage = new Image
+        {
+            Source = source, Width = QrColumnWidth, Height = QrColumnWidth,
+            UseLayoutRounding = false, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center
+        };
         qrPanel.Children.Add(qrImage);
         qrPanel.Children.Add(new TextBlock
         {
@@ -127,7 +130,7 @@ internal static class BoardLabelPage
         middle.Children.Add(qrPanel);
         Grid.SetRow(middle, 1);
         root.Children.Add(middle);
-        return root;
+        return new BoardLabelPage(root, qrImage, modules);
     }
 
     private static double BoardIdFontSize(string boardId) => boardId.Length switch
@@ -143,7 +146,7 @@ internal static class BoardLabelPage
         var bounds = label.BoardBounds;
         var width = Math.Max(1e-6, bounds.Width);
         var height = Math.Max(1e-6, bounds.Height);
-        const double margin = 4;
+        const double margin = 3;
         var scale = Math.Min((canvas.Width - margin * 2) / width, (canvas.Height - margin * 2) / height);
         var drawWidth = width * scale;
         var drawHeight = height * scale;
@@ -187,7 +190,7 @@ internal static class BoardLabelPage
             offsetY + (bounds.MaxY - point.Y) * scale);
     }
 
-    private static async Task<BitmapImage> CreateQrImageAsync(string payload)
+    private static async Task<(BitmapImage Image, int Modules)> CreateQrImageAsync(string payload)
     {
         using var generator = new QRCodeGenerator();
         using var data = generator.CreateQrCode(payload, QRCodeGenerator.ECCLevel.M);
@@ -201,7 +204,7 @@ internal static class BoardLabelPage
         stream.Seek(0);
         var image = new BitmapImage();
         await image.SetSourceAsync(stream);
-        return image;
+        return (image, data.ModuleMatrix.Count);
     }
 
     private static string Trim(string value, int max) => value.Length <= max ? value : value[..Math.Max(0, max - 1)] + "…";

@@ -44,7 +44,7 @@ jobs:
         run: ./scripts/test_release_workflow.ps1
       - name: Locked restore, Release tests, publish, EXE smoke test and installer
         id: published
-        run: ./build.ps1
+        run: ./build.ps1 -PortableZip
       - name: Check workbench events and compare NC programs with 2.9.1 baselines
         env:
           DOTNET_TieredCompilation: '0'
@@ -52,6 +52,11 @@ jobs:
       - name: Verify reproducible example
         run: |
           ./scripts/generate_example.ps1 -VerifyOnly
+          $archive = 'dist/CAD2NC-win-x64.zip'
+          $expected = (Get-Content -LiteralPath "$archive.sha256" -Raw).Trim()
+          if ($expected -ne "$((Get-FileHash -LiteralPath $archive).Hash)  CAD2NC-win-x64.zip") { throw 'Portable ZIP hash mismatch.' }
+          Expand-Archive -LiteralPath $archive -DestinationPath 'build/portable check'
+          ./scripts/generate_example.ps1 -Executable 'build/portable check/CAD2NC.exe' -VerifyOnly
           dotnet build src/Cad2Nc.Cli/Cad2Nc.Cli.csproj -c Release --no-restore
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./scripts/generate_example.ps1 -Executable src/Cad2Nc.Cli/bin/Release/net10.0/CAD2NC.Cli.exe -VerifyOnly
@@ -69,10 +74,16 @@ jobs:
         run: |
           $version = (./scripts/release_metadata.ps1).Version
           ./scripts/test_installer.ps1 -InstallerPath "dist/CAD2NC-Setup-$version-x64.exe" -HostedRunner -CheckUpgrade
+      - name: Give the disposable desktop room for the widest test window
+        if: ${{ !cancelled() && steps.published.outcome == 'success' && runner.environment == 'github-hosted' }}
+        shell: powershell
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Get-DisplayResolution
       - name: Exercise the published WinUI workbench
         if: ${{ !cancelled() && steps.published.outcome == 'success' && runner.environment == 'github-hosted' }}
         timeout-minutes: 4
-        run: ./scripts/capture_doc_screenshots.ps1 -CheckWorkbench -OutputDirectory build/desktop-check
+        run: ./scripts/capture_doc_screenshots.ps1 -CheckWorkbench -RequireAllWidths -OutputDirectory build/desktop-check
       - name: Check the seven desktop views with isolated sample data
         if: ${{ !cancelled() && steps.published.outcome == 'success' && runner.environment == 'github-hosted' }}
         timeout-minutes: 5
@@ -85,6 +96,7 @@ jobs:
           path: build/desktop-check/*.png
           if-no-files-found: warn
           retention-days: 7
+          overwrite: true
       - name: Stage this installer for compatibility checks
         if: ${{ !cancelled() && steps.published.outcome == 'success' && github.event_name != 'pull_request' && startsWith(github.ref, 'refs/heads/') }}
         uses: actions/upload-artifact@v7
@@ -93,6 +105,18 @@ jobs:
           path: |
             dist/CAD2NC-Setup-*.exe
             dist/CAD2NC-Setup-*.exe.sha256
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+      - name: Retain matching portable and source test archives
+        if: ${{ github.event_name != 'pull_request' && startsWith(github.ref, 'refs/heads/') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: archive-test-${{ github.sha }}
+          path: |
+            dist/CAD2NC-*.zip
+            dist/CAD2NC-*.zip.sha256
           if-no-files-found: error
           retention-days: 1
           compression-level: 0

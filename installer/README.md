@@ -32,8 +32,8 @@
 
 更新和重新安装沿用程序位置，不重复显示目录和快捷方式选择页。`UsePreviousTasks` 与 `UsePreviousGroup` 沿用上次安装时的快捷方式选项；用户手动删除的原快捷方式可能按该选项恢复，因此不承诺保留手动修改后的图标状态。
 
-当前安装器未配置产品代码签名证书。上面的有效签名属于构建工具，不表示生成的 CAD2NC 安装包已签名。
+常规构建不携带发布者私钥。编译器的签名只证明编译器的来源。具备受信任代码签名证书的发布者可按 [签名与验收](../docs/DEVELOPMENT.md#Windows-签名与验收) 同时签署程序文件、安装器、临时副本和卸载程序。
 
 `scripts/test_installer_modes.ps1` 提取生产脚本中的纯版本判断函数，使用固定 Inno 编译器执行 38 项合成数据断言，包括更新、同版重装、四段版本、数值排序、降级、异常注册版本以及 EXE / DLL 回退。测试程序没有安装载荷、快捷方式或卸载项，初始化中写入工作区结果后固定返回 `False`，不会执行产品安装或修改用户注册表；临时产物保留在 `build/installer-modes-*`。
 
-`scripts/test_installer.ps1 -InstallerPath <安装包> -StaticOnly` 校验产物哈希、版本以及安装脚本的权限、运行锁、用户数据保护和离线模式约束。不带 `-StaticOnly` 时，还会验证当前 Windows token、HKCU 的实际 SID hive 和用户配置文件归属，只有完整隔离的 CodexSandboxOnline/Offline 账户才能进行工作区临时安装、运行锁、重装、已安装 EXE 转换和卸载测试。测试使用 `/NOICONS`，不会写入桌面/开始菜单，也不会运行 GUI 或修改实际用户设置。若 HKCU 指向 `.Default` 或配置路径指向宿主用户，前置检查会拒绝执行。纯逻辑、编译和静态检查均不能代替真实安装、跨版本更新和快捷方式的隔离环境验收。
+`scripts/test_installer.ps1 -InstallerPath <安装包> -StaticOnly` 校验产物哈希、版本以及安装脚本的权限、运行锁、用户数据保护和离线模式约束。动态模式检查当前 Windows 身份、HKCU 实际 SID 和用户目录，遇到已有安装时拒绝执行。默认仅支持有独立注册表的 CodexSandboxOnline/Offline 测试账户。指定 -HostedRunner 时还要求 GitHub 托管的一次性 Windows 虚拟机及对应工作区。首次安装和重装使用 /NOICONS。指定 -CheckUpgrade 时会校验并安装固定的 2.9.1 发布包，测试升级、拒绝降级、用户文件保留和最终卸载。仅在一次性托管虚拟机中启用快捷方式的创建和保留检查。卸载程序必须与本次安装目录和 Windows 登记的文件完全匹配。

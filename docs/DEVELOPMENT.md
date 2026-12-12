@@ -23,7 +23,7 @@ WorkbenchSession 的文档、编辑、生成流程分别放在 Session 下的分
 
 ## GitHub 自动检查与发布
 
-Windows 工作流在 push、pull request 和手动触发时运行两个独立作业：完整构建与样例和输出回归、依赖审计。构建和审计只有 `contents: read` 权限。建议将两个作业都设为合并前必需检查；测试报告会保存在 Actions 的构建产物中。
+Windows 工作流在 push、pull request 和手动触发时运行构建与依赖审计。分支验证另将同一 x64 安装包交给 Windows Server 2022 和 Windows 11 ARM 托管机，检查实际安装、升级、WinUI 和卸载。Windows 11 ARM 使用 x64 仿真。测试附件临时保留一天。构建和审计只有 `contents: read` 权限。建议将两个作业都设为合并前必需检查；测试报告会保存在 Actions 的构建产物中。
 
 推送 `v主版本.次版本.修订号` tag 时，两个作业全部通过后，额外的发布作业自动创建 GitHub Release，提供 Windows x64 安装 EXE、对应源码 ZIP 及两份 SHA-256 校验文件。发布作业单独使用 `contents: write` 和 GitHub 自动提供的 `GITHUB_TOKEN`，无需额外配置个人访问令牌；分支 push、pull request 和手动检查不会发布。
 
@@ -88,7 +88,7 @@ $version = (./scripts/release_metadata.ps1).Version
 
 在交互式 Windows 桌面终端运行 `./scripts/capture_doc_screenshots.ps1`，会自动以隔离临时配置（不含个人路径）和公开合成图纸启动 `dist/CAD2NC/CAD2NC.exe`，依次刷新 `docs/images/` 下的简单模式、高级模式（明/暗）、窄屏、设置页、旧结果待更新和 NC 阅读器截图。
 
-同一终端运行 `./scripts/capture_doc_screenshots.ps1 -CheckWorkbench` 可对隔离的真实窗口执行输入、双板导出取消、宽度断点和代码选择检查。可用 `-Executable` 指定本次构建的程序。运行需要交互式桌面和允许执行该构建的系统策略。
+同一终端运行 `./scripts/capture_doc_screenshots.ps1 -CheckWorkbench -RequireAllWidths` 可检查实际输入、双板导出确认与取消、标签预览、六个窗口断点及程序切换。测试读取实际客户区尺寸，桌面不够宽时会报错。可用 `-Executable` 指定本次构建的程序。运行需要交互式桌面和允许执行该构建的系统策略。
 
 ## 许可及源码包
 

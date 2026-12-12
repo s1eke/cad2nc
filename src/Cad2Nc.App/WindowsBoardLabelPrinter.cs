@@ -29,7 +29,8 @@ internal sealed class WindowsBoardLabelPrinter : IBoardLabelPrinter
     private PrintTask? _activeTask;
     private TaskCompletionSource<PrintTaskCompletion>? _completionSource;
     private TaskCompletionSource<bool>? _taskCreatedSource;
-    private readonly List<Canvas> _pages = [];
+    private sealed record PrintPage(Canvas Paper, Viewbox Host, BoardLabelPage Label);
+    private readonly List<PrintPage> _pages = [];
     private IReadOnlyList<BoardLabelInfo> _labels = [];
     private bool _inProgress;
 
@@ -43,13 +44,15 @@ internal sealed class WindowsBoardLabelPrinter : IBoardLabelPrinter
         _inProgress = true;
         try
         {
-            var pages = new List<Canvas>(labels.Count);
+            var pages = new List<PrintPage>(labels.Count);
             foreach (var label in labels)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var page = new Canvas();
-                page.Children.Add(new Viewbox { Child = await BoardLabelPage.CreateAsync(label), Stretch = Stretch.Uniform });
-                pages.Add(page);
+                var visual = await BoardLabelPage.CreateAsync(label);
+                var host = new Viewbox { Child = visual.Root, Stretch = Stretch.Uniform };
+                page.Children.Add(host);
+                pages.Add(new PrintPage(page, host, visual));
             }
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -194,11 +197,11 @@ internal sealed class WindowsBoardLabelPrinter : IBoardLabelPrinter
             var size = description.PageSize;
             var area = description.ImageableRect;
             var layout = BoardLabelLayout.Fit(size.Width, size.Height, area.X, area.Y, area.Width, area.Height);
-            foreach (var page in _pages)
+            foreach (var (page, label, visual) in _pages)
             {
                 page.Width = size.Width;
                 page.Height = size.Height;
-                var label = (Viewbox)page.Children[0];
+                visual.Qr.Width = visual.Qr.Height = layout.QrSide(visual.Modules, description.DpiX, description.DpiY);
                 label.Width = layout.Width;
                 label.Height = layout.Height;
                 Canvas.SetLeft(label, layout.X);
@@ -218,13 +221,13 @@ internal sealed class WindowsBoardLabelPrinter : IBoardLabelPrinter
     private void GetPreviewPage(object sender, GetPreviewPageEventArgs e)
     {
         if (sender is PrintDocument document && e.PageNumber > 0 && e.PageNumber <= _pages.Count)
-            document.SetPreviewPage(e.PageNumber, _pages[e.PageNumber - 1]);
+            document.SetPreviewPage(e.PageNumber, _pages[e.PageNumber - 1].Paper);
     }
 
     private void AddPages(object sender, AddPagesEventArgs e)
     {
         if (sender is not PrintDocument document) return;
-        foreach (var page in _pages) document.AddPage(page);
+        foreach (var page in _pages) document.AddPage(page.Paper);
         document.AddPagesComplete();
     }
 }

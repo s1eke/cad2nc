@@ -72,6 +72,34 @@ public sealed class CompatibilityTests
     }
 
     [Fact]
+    public void ThermalQrUsesWholeDotsAfterFittingThePrintableArea()
+    {
+        const double w = BoardLabelLayout.LabelWidth, h = BoardLabelLayout.LabelHeight;
+        foreach (var dpi in new uint[] { 203, 300 })
+        foreach (var modules in new[] { 69, 73, 77 })
+        foreach (var marginMm in new[] { 0, 1, 2 })
+        {
+            var margin = marginMm * 96 / 25.4;
+            var page = BoardLabelLayout.Fit(w, h, margin, margin, w - 2 * margin, h - 2 * margin);
+            var side = page.QrSide(modules, dpi, dpi);
+            var dotsPerModule = side * page.Width / w * dpi / 96 / modules;
+            Assert.InRange(side, 1, BoardLabelLayout.QrColumnWidth);
+            Assert.True(dotsPerModule >= 2 - 1e-9);
+            Assert.Equal(Math.Round(dotsPerModule), dotsPerModule, 8);
+        }
+    }
+
+    [Fact]
+    public void ThermalQrFallsBackForUnknownDpiOrVeryDenseData()
+    {
+        var page = BoardLabelLayout.Fit(230, 160, 4, 8, 220, 144);
+        Assert.Equal(BoardLabelLayout.QrColumnWidth, page.QrSide(69, 0, 300));
+        Assert.Equal(BoardLabelLayout.QrColumnWidth, page.QrSide(185, 203, 203));
+        Assert.Equal(page.QrSide(69, 203, 203), page.QrSide(69, 300, 203));
+        Assert.Throws<ArgumentOutOfRangeException>(() => page.QrSide(0, 203, 203));
+    }
+
+    [Fact]
     public void PlanningLimitUsesActualBoardMembershipAndIgnoresBatchStock()
     {
         var contours = new List<Contour>

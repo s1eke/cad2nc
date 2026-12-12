@@ -92,6 +92,16 @@ if ([IO.Path]::GetFileName($profile.TrimEnd('\')) -ne ($identity.Name -split '\\
 }
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CAD2NC_is1'
 if (Test-Path -LiteralPath $uninstallKey) { throw 'An installation already exists in this sandbox hive; it will not be changed.' }
+$shortcuts = @()
+if ($HostedRunner -and $CheckUpgrade) {
+    foreach ($folder in [Environment+SpecialFolder]::DesktopDirectory, [Environment+SpecialFolder]::Programs) {
+        $directory = [Environment]::GetFolderPath($folder)
+        if (!$directory.StartsWith($profile.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Shortcut folder is not owned by the disposable profile.' }
+        $link = Join-Path $directory 'CAD2NC.lnk'
+        if (Test-Path -LiteralPath $link) { throw 'Existing shortcut in test account. Refusing to change it.' }
+        $shortcuts += $link
+    }
+}
 $existingGuiLock = $null
 if ([Threading.Mutex]::TryOpenExisting('Local\CAD2NC.Gui.InstallLock', [ref]$existingGuiLock)) {
     $existingGuiLock.Dispose()
@@ -172,11 +182,24 @@ function Assert-SetupMode([string]$LogFile, [int]$Expected) {
     Write-Host "PASS $LogFile mode=$Expected"
 }
 
+function Assert-TestShortcuts([bool]$Expected) {
+    foreach ($link in $shortcuts) {
+        if ((Test-Path -LiteralPath $link -PathType Leaf) -ne $Expected) { throw "Unexpected shortcut state: $link" }
+        if (!$Expected) { continue }
+        $shell = New-Object -ComObject WScript.Shell
+        $shortcut = $shell.CreateShortcut($link)
+        if ($shortcut.TargetPath -ne (Join-Path $installDirectory 'CAD2NC.exe') -or
+            $shortcut.WorkingDirectory.TrimEnd('\') -ne $installDirectory) { throw "Invalid shortcut target: $link" }
+    }
+    if ($shortcuts.Count) { Write-Host "PASS desktop and Start menu shortcuts present=$Expected" }
+}
+
 try {
     Invoke-TestProcess $installer ($installArguments + "/LOG=$(Join-Path $testRoot 'install.log')")
     $current = $metadata.ProductVersion.Trim()
     Assert-InstalledVersion $current
     Assert-SetupMode 'install.log' 0
+    Assert-TestShortcuts $false
     Write-Host "PASS clean per-user install $current and running-app guard"
     # Reinstall the same artifact and retain a user-created file that is not
     # part of the installer payload. All mutations remain in this test tree.
@@ -185,6 +208,7 @@ try {
     Invoke-TestProcess $installer ($installArguments + "/LOG=$(Join-Path $testRoot 'reinstall.log')")
     Assert-InstalledVersion $current
     Assert-SetupMode 'reinstall.log' 2
+    Assert-TestShortcuts $false
     if ([IO.File]::ReadAllText($userFile) -cne '{"test":"preserve-user-file"}') { throw 'Reinstallation changed a user-created file.' }
     $summary = Join-Path $testRoot 'installed-smoke.json'
     Invoke-TestProcess (Join-Path $installDirectory 'CAD2NC.exe') @('--convert',(Join-Path $projectRoot 'tests/fixtures/lnc_sheet_mm.dxf'),'--output',(Join-Path $testRoot 'installed-smoke.nc'),'--summary',$summary,'--accept-import-diagnostics')
@@ -204,18 +228,25 @@ try {
     Write-Host 'PASS reinstall, installed EXE conversion, uninstall and preservation of user data'
     if ($CheckUpgrade) {
         $userHash = (Get-FileHash -LiteralPath $userFile).Hash
-        Invoke-TestProcess $previous ($installArguments + "/LOG=$(Join-Path $testRoot 'previous.log')")
+        $previousArgs = $installArguments
+        if ($shortcuts.Count) {
+            $previousArgs = @($installArguments | Where-Object { $_ -notin '/NOICONS','/TASKS=' }) + '/TASKS=desktopicon'
+        }
+        Invoke-TestProcess $previous ($previousArgs + "/LOG=$(Join-Path $testRoot 'previous.log')")
         Assert-InstalledVersion '2.9.1'
+        Assert-TestShortcuts ($shortcuts.Count -gt 0)
         # Inno must restore the previous custom install directory itself.
-        $restoreArguments = @($installArguments | Where-Object { $_ -notlike '/DIR=*' })
+        $restoreArguments = @($previousArgs | Where-Object { $_ -notlike '/DIR=*' -and $_ -ne '/TASKS=desktopicon' })
         Invoke-TestProcess $installer ($restoreArguments + "/LOG=$(Join-Path $testRoot 'upgrade.log')")
         Assert-InstalledVersion $current
         Assert-SetupMode 'upgrade.log' 1
+        Assert-TestShortcuts ($shortcuts.Count -gt 0)
         if ((Get-FileHash -LiteralPath $userFile).Hash -ne $userHash) { throw 'Upgrade changed user data.' }
         Write-Host "PASS upgrade 2.9.1 to $current, previous directory and user data"
         $programHash = (Get-FileHash -LiteralPath (Join-Path $installDirectory 'CAD2NC.exe')).Hash
         Invoke-TestProcess $previous ($installArguments + "/LOG=$(Join-Path $testRoot 'downgrade.log')") -ExpectFailure
         Assert-SetupMode 'downgrade.log' 4
+        Assert-TestShortcuts ($shortcuts.Count -gt 0)
         Assert-InstalledVersion $current
         if ((Get-FileHash -LiteralPath (Join-Path $installDirectory 'CAD2NC.exe')).Hash -ne $programHash) {
             throw 'Downgrade changed installed files.'
@@ -223,6 +254,7 @@ try {
         Invoke-TestProcess (Get-TestUninstaller) @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$(Join-Path $testRoot 'uninstall-upgrade.log')")
         if ((Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath (Join-Path $installDirectory 'CAD2NC.exe')) -or
             (Get-FileHash -LiteralPath $userFile).Hash -ne $userHash) { throw 'Upgrade uninstall failed.' }
+        Assert-TestShortcuts $false
         Write-Host 'PASS downgrade refusal, final uninstall and preservation of user data'
     }
 } finally {
