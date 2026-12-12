@@ -43,6 +43,7 @@ jobs:
       - name: Test release validation and publication failure handling
         run: ./scripts/test_release_workflow.ps1
       - name: Locked restore, Release tests, publish, EXE smoke test and installer
+        id: published
         run: ./build.ps1
       - name: Check workbench events and compare NC programs with 2.9.1 baselines
         env:
@@ -54,6 +55,29 @@ jobs:
         run: |
           $release = ./scripts/release_metadata.ps1 -ArtifactsDirectory dist
           ./scripts/test_installer.ps1 -InstallerPath "dist/CAD2NC-Setup-$($release.Version)-x64.exe" -StaticOnly
+      - name: Install, upgrade, roll back attempt, and uninstall on the disposable VM
+        if: ${{ !cancelled() && steps.published.outcome == 'success' && runner.environment == 'github-hosted' }}
+        env:
+          CAD2NC_RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          $version = (./scripts/release_metadata.ps1).Version
+          ./scripts/test_installer.ps1 -InstallerPath "dist/CAD2NC-Setup-$version-x64.exe" -HostedRunner -CheckUpgrade
+      - name: Exercise the published WinUI workbench
+        if: ${{ !cancelled() && steps.published.outcome == 'success' && runner.environment == 'github-hosted' }}
+        timeout-minutes: 4
+        run: ./scripts/capture_doc_screenshots.ps1 -CheckWorkbench -OutputDirectory build/desktop-check
+      - name: Check the seven desktop views with isolated sample data
+        if: ${{ !cancelled() && steps.published.outcome == 'success' && runner.environment == 'github-hosted' }}
+        timeout-minutes: 5
+        run: ./scripts/capture_doc_screenshots.ps1 -OutputDirectory build/desktop-check
+      - name: Upload isolated desktop views
+        if: ${{ always() && steps.published.outcome == 'success' && runner.environment == 'github-hosted' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: workbench-${{ github.sha }}
+          path: build/desktop-check/*.png
+          if-no-files-found: warn
+          retention-days: 7
       - name: Upload release downloads
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@v7

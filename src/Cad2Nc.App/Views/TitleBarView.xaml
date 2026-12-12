@@ -197,6 +197,7 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock
                     x:Name="FileHeading"
+                    AutomationProperties.AutomationId="WorkbenchFileHeading"
                     Text="{x:Bind ViewModel.FileHeading, Mode=OneWay}"
                     ToolTipService.ToolTip="{x:Bind ViewModel.SourcePath, Mode=OneWay}"
                     FontFamily="{StaticResource EfFontUi}"

@@ -2,7 +2,9 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$InstallerPath,
-    [switch]$StaticOnly
+    [switch]$StaticOnly,
+    [switch]$HostedRunner,
+    [switch]$CheckUpgrade
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -72,7 +74,15 @@ public static class Cad2NcInstallerRegistryIdentity {
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $registryIdentity = [Cad2NcInstallerRegistryIdentity]::CurrentUserPath()
 $expectedRegistryIdentity = '\Registry\User\' + $identity.User.Value
-if ($identity.Name -notmatch '\\CodexSandbox(Online|Offline)$' -or $registryIdentity -ne $expectedRegistryIdentity) {
+$sandbox = $identity.Name -match '\\CodexSandbox(Online|Offline)$'
+if ($HostedRunner) {
+    # Opt in on a disposable GitHub-hosted VM only. Keep the real token,
+    # HKCU, profile, workspace and existing-install guards on every path.
+    $sandbox = $env:GITHUB_ACTIONS -eq 'true' -and $env:CAD2NC_RUNNER_KIND -eq 'github-hosted' -and
+        $env:RUNNER_OS -eq 'Windows' -and $identity.Name -match '\\runneradmin$' -and
+        $env:GITHUB_WORKSPACE -and [IO.Path]::GetFullPath($env:GITHUB_WORKSPACE).TrimEnd('\') -eq $projectRoot
+}
+if (!$sandbox -or $registryIdentity -ne $expectedRegistryIdentity) {
     throw "Installation test refused: token=$($identity.Name), HKCU=$registryIdentity. Requires an isolated sandbox account with its own SID hive; no install or registry mutation was performed."
 }
 $profile = [Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile)
@@ -106,8 +116,31 @@ function Invoke-TestProcess([string]$Executable, [string[]]$Arguments, [switch]$
     $process = [Diagnostics.Process]::Start($start)
     if (-not $process.WaitForExit(60000)) { $process.Kill($true); throw 'Installer validation process timed out.' }
     if ($ExpectFailure) {
-        if ($process.ExitCode -eq 0) { throw 'Setup unexpectedly succeeded while the GUI mutex was held.' }
+        if ($process.ExitCode -eq 0) { throw 'Setup unexpectedly accepted a blocked operation.' }
     } elseif ($process.ExitCode -ne 0) { throw "Installer validation failed (exit $($process.ExitCode)). Logs: $testRoot" }
+}
+
+$previous = $null
+if ($CheckUpgrade) {
+    # Pin the exact public predecessor, independent of today's 'latest' tag.
+    $previous = Join-Path $testRoot 'CAD2NC-Setup-2.9.1-x64.exe'
+    Invoke-WebRequest -Uri 'https://github.com/s1eke/cad2nc/releases/download/v2.9.1/CAD2NC-Setup-2.9.1-x64.exe' -OutFile $previous -TimeoutSec 150
+    if ((Get-FileHash -LiteralPath $previous -Algorithm SHA256).Hash -ne 'a41195f848b4a39769b5e656777a3d21475a364ae22ba604f75af19740fe79be' -or
+        [Diagnostics.FileVersionInfo]::GetVersionInfo($previous).ProductVersion.Trim() -ne '2.9.1') {
+        throw 'The previous installer is not the pinned CAD2NC v2.9.1 asset.'
+    }
+    Write-Host 'PASS pinned 2.9.1 installer SHA-256 and metadata'
+}
+
+function Assert-InstalledVersion([string]$Version) {
+    $installed = Get-ItemProperty -LiteralPath $uninstallKey
+    if ($installed.InstallLocation.TrimEnd('\') -ne $installDirectory -or $installed.DisplayVersion -ne $Version) {
+        throw "Unexpected install location or version: $($installed.InstallLocation) $($installed.DisplayVersion)"
+    }
+    foreach ($fileName in 'CAD2NC.exe','CAD2NC.dll') {
+        $info = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $installDirectory $fileName))
+        if ($info.ProductVersion.Split('+')[0].Trim() -ne $Version) { throw "Installed $fileName does not match $Version." }
+    }
 }
 
 $installArguments = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/NOICONS','/TASKS=',"/DIR=$installDirectory")
@@ -120,22 +153,50 @@ try {
 $uninstaller = Join-Path $installDirectory 'unins000.exe'
 try {
     Invoke-TestProcess $installer ($installArguments + "/LOG=$(Join-Path $testRoot 'install.log')")
-    $installed = Get-ItemProperty -LiteralPath $uninstallKey
-    if ($installed.InstallLocation.TrimEnd('\') -ne $installDirectory -or $installed.DisplayVersion -ne $metadata.ProductVersion.Trim()) { throw 'Unexpected uninstall registration.' }
+    $current = $metadata.ProductVersion.Trim()
+    Assert-InstalledVersion $current
+    Write-Host "PASS clean per-user install $current and running-app guard"
     # Reinstall the same artifact and retain a user-created file that is not
     # part of the installer payload. All mutations remain in this test tree.
     $userFile = Join-Path $installDirectory '用户保存的任务.cad2nc.json'
     [IO.File]::WriteAllText($userFile, '{"test":"preserve-user-file"}')
     Invoke-TestProcess $installer ($installArguments + "/LOG=$(Join-Path $testRoot 'reinstall.log')")
-    if (-not (Test-Path -LiteralPath $userFile)) { throw 'Reinstallation removed a user-created file.' }
+    Assert-InstalledVersion $current
+    if ([IO.File]::ReadAllText($userFile) -cne '{"test":"preserve-user-file"}') { throw 'Reinstallation changed a user-created file.' }
     $summary = Join-Path $testRoot 'installed-smoke.json'
-    Invoke-TestProcess (Join-Path $installDirectory 'CAD2NC.exe') @('--convert',(Join-Path $projectRoot 'tests/fixtures/smoke_mm.dxf'),'--output',(Join-Path $testRoot 'installed-smoke.nc'),'--summary',$summary,'--accept-import-diagnostics')
-    if ((Get-Content -LiteralPath $summary -Raw | ConvertFrom-Json).toolpaths -lt 1) { throw 'Installed executable did not generate toolpaths.' }
+    Invoke-TestProcess (Join-Path $installDirectory 'CAD2NC.exe') @('--convert',(Join-Path $projectRoot 'tests/fixtures/lnc_sheet_mm.dxf'),'--output',(Join-Path $testRoot 'installed-smoke.nc'),'--summary',$summary,'--accept-import-diagnostics')
+    $conversion = Get-Content -LiteralPath $summary -Raw | ConvertFrom-Json
+    if ($conversion.toolpaths -ne 2 -or $conversion.application_version -ne $current -or
+        (Get-FileHash -LiteralPath (Join-Path $testRoot 'installed-smoke.nc')).Hash -ne
+        (Get-FileHash -LiteralPath (Join-Path $projectRoot "examples/lnc_sheet_mm-$current.nc")).Hash) {
+        throw 'Installed EXE conversion differs from the published fixture.'
+    }
     Invoke-TestProcess $uninstaller @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$(Join-Path $testRoot 'uninstall.log')")
     if ((Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath (Join-Path $installDirectory 'CAD2NC.exe')) -or -not (Test-Path -LiteralPath $userFile)) {
         throw 'Uninstall did not remove its registration/files while preserving user-created files.'
     }
-    Write-Host "Install, running-app guard, reinstall, installed EXE conversion, and uninstall passed. Logs: $testRoot"
+    Write-Host 'PASS reinstall, installed EXE conversion, uninstall and preservation of user data'
+    if ($CheckUpgrade) {
+        $userHash = (Get-FileHash -LiteralPath $userFile).Hash
+        Invoke-TestProcess $previous ($installArguments + "/LOG=$(Join-Path $testRoot 'previous.log')")
+        Assert-InstalledVersion '2.9.1'
+        # Inno must restore the previous custom install directory itself.
+        $restoreArguments = @($installArguments | Where-Object { $_ -notlike '/DIR=*' })
+        Invoke-TestProcess $installer ($restoreArguments + "/LOG=$(Join-Path $testRoot 'upgrade.log')")
+        Assert-InstalledVersion $current
+        if ((Get-FileHash -LiteralPath $userFile).Hash -ne $userHash) { throw 'Upgrade changed user data.' }
+        Write-Host "PASS upgrade 2.9.1 to $current, previous directory and user data"
+        $programHash = (Get-FileHash -LiteralPath (Join-Path $installDirectory 'CAD2NC.exe')).Hash
+        Invoke-TestProcess $previous ($installArguments + "/LOG=$(Join-Path $testRoot 'downgrade.log')") -ExpectFailure
+        Assert-InstalledVersion $current
+        if ((Get-FileHash -LiteralPath (Join-Path $installDirectory 'CAD2NC.exe')).Hash -ne $programHash) {
+            throw 'Downgrade changed installed files.'
+        }
+        Invoke-TestProcess $uninstaller @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$(Join-Path $testRoot 'uninstall-upgrade.log')")
+        if ((Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath (Join-Path $installDirectory 'CAD2NC.exe')) -or
+            (Get-FileHash -LiteralPath $userFile).Hash -ne $userHash) { throw 'Upgrade uninstall failed.' }
+        Write-Host 'PASS downgrade refusal, final uninstall and preservation of user data'
+    }
 } finally {
     # Cleanup only the installation created above, using its own uninstaller.
     if ((Test-Path -LiteralPath $uninstaller) -and (Test-Path -LiteralPath $uninstallKey)) {

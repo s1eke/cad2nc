@@ -1,7 +1,13 @@
 # Invoked by capture_doc_screenshots.ps1 -CheckWorkbench, using its isolated profile and test-owned window.
-function Find-WorkbenchName($Window, [string]$Name) {
+function Find-WorkbenchName($Window, [string]$Name, [switch]$IncludePopup) {
     $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Name)
-    $Window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+    $element = $Window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+    if ($null -eq $element -and $IncludePopup) {
+        $owner = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $Window.Current.ProcessId)
+        $element = [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Descendants,
+            [Windows.Automation.AndCondition]::new($owner, $condition))
+    }
+    return $element
 }
 
 function Set-WorkbenchNumber($Window, $Instance, [string]$Id, [string]$Value) {
@@ -9,6 +15,7 @@ function Set-WorkbenchNumber($Window, $Instance, [string]$Id, [string]$Value) {
     $edit = $box.FindFirst([Windows.Automation.TreeScope]::Descendants,
         [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit))
     if ($null -eq $edit) { $edit = $box }
+    Write-Host "Input $Id via $($edit.Current.ClassName) $($edit.Current.AutomationId)"
     if ($edit.Current.IsKeyboardFocusable) { $edit.SetFocus() }
     $pattern = $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
     $pattern.SetValue($Value)
@@ -47,29 +54,40 @@ function Invoke-WorkbenchChecks {
         if ($hero.Current.Name -ne '查看导出清单（2）') { throw "Unexpected generation state $($hero.Current.Name)" }
         Invoke-Id $window $instance 'SimpleHeroActionButton'
         Start-Sleep -Milliseconds 900
-        $confirm = Find-WorkbenchName $window '确认导出'
-        $cancel = Find-WorkbenchName $window '取消'
+        $confirm = Find-WorkbenchName $window '确认导出' -IncludePopup
+        $cancel = Find-WorkbenchName $window '取消' -IncludePopup
         if ($null -eq $confirm -or $null -eq $cancel) { throw 'No export manifest.' }
         Activate-Element $cancel
         Start-Sleep -Milliseconds 500
         if (Get-ChildItem -LiteralPath $qaRoot -Filter '*.nc') { throw 'Cancel wrote an NC file.' }
         Write-Host 'PASS two-board manifest and cancel'
+        Invoke-Id $window $instance 'SimpleHeroActionButton'
+        Start-Sleep -Milliseconds 900
+        Activate-Element (Find-WorkbenchName $window '确认导出' -IncludePopup)
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        do {
+            Start-Sleep -Milliseconds 300
+            $files = @(Get-ChildItem -LiteralPath $qaRoot -Filter '*.nc' -File)
+        } until ($files.Count -ge 2 -or [DateTime]::UtcNow -gt $deadline)
+        if ($files.Count -ne 2 -or @($files | Where-Object { $_.Length -lt 100 }).Count) { throw 'Two programs were not exported.' }
+        if ((Get-FileHash -LiteralPath $files[0].FullName).Hash -eq (Get-FileHash -LiteralPath $files[1].FullName).Hash) {
+            throw 'Distinct boards exported identical programs.'
+        }
+        Write-Host 'PASS two-board confirmation and independent NC files'
         Invoke-Id $window $instance 'ModeSwitchButton'
         Start-Sleep -Milliseconds 700
         foreach ($width in @(899,900,1099,1100,1199,1200)) {
             Resize-Window $instance $width 860
-            $context = Find-Id $window $instance 'WorkbenchContextBar'
-            $filename = Find-WorkbenchName $context ([IO.Path]::GetFileName($twoBoards))
-            if ($null -eq $filename -or $filename.Current.IsOffscreen -or $filename.Current.BoundingRectangle.Width -le 0) {
+            $filename = Find-Id $window $instance 'WorkbenchFileHeading'
+            if ($null -eq $filename -or $filename.Current.Name -ne [IO.Path]::GetFileName($twoBoards) -or
+                $filename.Current.IsOffscreen -or $filename.Current.BoundingRectangle.Width -le 0) {
                 throw "Missing drawing name at $width DIP."
             }
             Write-Host "PASS context at $width DIP"
         }
         Resize-Window $instance 1440 900
         Invoke-Id $window $instance 'OpenResultsButton'
-        Start-Sleep -Milliseconds 500
-        Activate-Element (Find-WorkbenchName $window '加工摘要')
-        Start-Sleep -Milliseconds 600
+        Start-Sleep -Milliseconds 1100
         $boards = Find-Id $window $instance 'BatchBoardList'
         $items = $boards.FindAll([Windows.Automation.TreeScope]::Children,
             [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem))
@@ -78,5 +96,19 @@ function Invoke-WorkbenchChecks {
         Start-Sleep -Milliseconds 700
         if ($null -eq (Find-WorkbenchName $window '复制机床代码')) { throw 'Missing NC source after board pick.' }
         Write-Host 'PASS batch selection and NC preview'
+    } catch {
+        Write-Host $_.ScriptStackTrace
+        try {
+            Save-Shot $instance 'workbench-failure.png'
+            $owned = Get-UiRoot $instance
+            $elements = $owned.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
+            foreach ($element in $elements) {
+                $state = $element.Current
+                if (!$state.IsOffscreen -and $state.AutomationId -match 'Button|CuttingDepth|FileHeading|BatchBoard|InputBox|Error') {
+                    Write-Host "$($state.AutomationId) '$($state.Name)' enabled=$($state.IsEnabled)"
+                }
+            }
+        } catch { Write-Warning "Could not record the application state: $_" }
+        throw
     } finally { Stop-Safely $instance }
 }
