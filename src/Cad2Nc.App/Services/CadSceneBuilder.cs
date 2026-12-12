@@ -92,7 +92,7 @@ internal sealed class CadSceneBuilder
 
         var plan = session.Plan;
         var batchResult = session.BatchResult;
-        var generatedProgram = session.Playback.Program ??
+        var generatedProgram = session.IsBatchMode ? null : session.Playback.Program ??
             (!session.IsBatchMode && ReferenceEquals(_scenePlan, plan) ? _sceneGeneratedPlayback : null);
         if (!fit && ReferenceEquals(_sceneDocument, document) && ReferenceEquals(_scenePlan, plan) &&
             ReferenceEquals(_sceneBatchResult, batchResult) && session.InclusionVersion == _sceneInclusionVersion &&
@@ -132,13 +132,13 @@ internal sealed class CadSceneBuilder
             foreach (var program in batchResult.Programs)
             {
                 foreach (var profile in program.Plan.FinishedProfiles)
-                    paths.Add(new ScenePath(profile.ContourId, profile.Points.Select(p => new ScenePoint(p.X, p.Y)).ToArray(), ScenePathKind.Finished));
+                    paths.Add(new ScenePath(profile.ContourId, profile.Points.Select(p => new ScenePoint(p.X, p.Y)).ToArray(), ScenePathKind.Finished, SheetId: program.SheetContourId));
                 var order = 0;
                 foreach (var toolpath in program.Plan.Toolpaths)
                 {
                     var points = toolpath.Points.Select(p => new ScenePoint(p.X + program.Plan.Origin.X, p.Y + program.Plan.Origin.Y)).ToArray();
                     if (points.Length < 2) continue;
-                    paths.Add(new ScenePath($"{program.SheetContourId}:{toolpath.ContourId}", points, ScenePathKind.Toolpath, true, ++order));
+                    paths.Add(new ScenePath(toolpath.ContourId, points, ScenePathKind.Toolpath, true, ++order, SheetId: program.SheetContourId));
                 }
                 var seen = new HashSet<(ScenePoint Start, ScenePoint End)>();
                 foreach (var motion in program.Playback.Motions.Where(m => m.Kind == NcMotionKind.Rapid))
@@ -193,10 +193,9 @@ internal sealed class CadSceneBuilder
         IEnumerable<string> ids = viewModel.SelectedContourIds;
         if (viewModel.Session.SelectedBatchProgram is { } selected)
         {
-            ids = ids.Concat([selected.SheetContourId]).Concat(
-                selected.Plan.Toolpaths.Select(path => $"{selected.SheetContourId}:{path.ContourId}"));
+            ids = ids.Append(selected.SheetContourId);
         }
-        preview.SetFocused(ids.Distinct(StringComparer.Ordinal));
+        preview.SetFocused(ids);
     }
 
     private static Point2? ResolveFixedOrigin(WorkbenchViewModel viewModel)

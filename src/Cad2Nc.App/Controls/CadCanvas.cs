@@ -17,22 +17,14 @@ using Windows.UI.Text;
 
 namespace Cad2Nc.App.Controls;
 
-public readonly record struct ScenePoint(double X, double Y);
-public enum ScenePathKind { Source, Stock, Finished, Rapid, Toolpath }
-public sealed record ScenePath(string Id, IReadOnlyList<ScenePoint> Points, ScenePathKind Kind,
-    bool IsMachined = true, int Order = 0, bool HitTestInterior = false);
-public sealed record ContourPickedEventArgs(string Id, bool ExtendSelection);
-public sealed record CanvasViewport(double CenterX, double CenterY, double Scale);
-
 /// <summary>GPU rendered 2D inspection view. CAD coordinates remain doubles until viewport conversion.</summary>
 public sealed class CadCanvas : UserControl
 {
-    private readonly record struct CachedPath(ScenePath Path, double MinX, double MinY, double MaxX, double MaxY, bool HasBounds);
 
     private readonly CanvasControl _canvas = new();
     private CachedPath[] _entries = [];
     private CachedPath[] _renderOrder = [];
-    private readonly HashSet<string> _focused = [];
+    private HashSet<string> _focused = [];
     private double _referenceX, _referenceY, _centerX, _centerY, _scale = 1;
     private bool _pendingFit = true, _autoFit = true, _dragging;
     private Windows.Foundation.Point _lastPointer;
@@ -183,30 +175,10 @@ public sealed class CadCanvas : UserControl
 
         for (var i = 0; i < count; i++)
         {
-            var path = paths[i];
-            var points = path.Points;
-            if (points.Count == 0)
-            {
-                entries[i] = new CachedPath(path, 0, 0, 0, 0, false);
-                continue;
-            }
-
-            var minX = points[0].X;
-            var maxX = minX;
-            var minY = points[0].Y;
-            var maxY = minY;
-            for (var j = 1; j < points.Count; j++)
-            {
-                var pt = points[j];
-                if (pt.X < minX) minX = pt.X;
-                if (pt.X > maxX) maxX = pt.X;
-                if (pt.Y < minY) minY = pt.Y;
-                if (pt.Y > maxY) maxY = pt.Y;
-            }
-
-            entries[i] = new CachedPath(path, minX, minY, maxX, maxY, true);
-            if (minX < sceneMinX) sceneMinX = minX;
-            if (minY < sceneMinY) sceneMinY = minY;
+            var entry = entries[i] = CachedPath.Create(paths[i]);
+            if (!entry.HasBounds) continue;
+            if (entry.MinX < sceneMinX) sceneMinX = entry.MinX;
+            if (entry.MinY < sceneMinY) sceneMinY = entry.MinY;
             hasAnyPoint = true;
         }
 
@@ -225,8 +197,9 @@ public sealed class CadCanvas : UserControl
 
     public void SetFocused(IEnumerable<string> ids)
     {
-        _focused.Clear();
-        _focused.UnionWith(ids);
+        var updated = ids.ToHashSet(StringComparer.Ordinal);
+        if (_focused.SetEquals(updated)) return;
+        _focused = updated;
         RebuildRenderOrder();
         InvalidateScene();
     }
@@ -240,7 +213,7 @@ public sealed class CadCanvas : UserControl
         }
 
         // Preserve stable render order: grouped by ScenePathKind, with unfocused paths before focused paths.
-        _renderOrder = [.. _entries.OrderBy(e => e.Path.Kind).ThenBy(e => _focused.Contains(e.Path.Id))];
+        _renderOrder = [.. _entries.OrderBy(e => e.Path.Kind).ThenBy(e => e.Path.IsFocused(_focused))];
     }
 
     /// <summary>Install only the generated NC program; its coordinates are relative to the supplied G54 origin.</summary>
@@ -299,9 +272,17 @@ public sealed class CadCanvas : UserControl
 
     public void FitToContent() => FitEntries(_entries, keepAutoFit: true, notifyViewport: false);
 
+    public bool FitToCuttingArea()
+    {
+        var cutting = _entries.Where(e => e.IsCutting).ToArray();
+        if (cutting.Length == 0) return false;
+        FitEntries(cutting, keepAutoFit: false, notifyViewport: true);
+        return true;
+    }
+
     public void FitToSelection()
     {
-        var selected = _entries.Where(e => _focused.Contains(e.Path.Id) && e.Path.Kind != ScenePathKind.Rapid).ToArray();
+        var selected = _entries.Where(e => e.Path.IsFocused(_focused) && e.Path.Kind != ScenePathKind.Rapid).ToArray();
         if (selected.Length > 0) FitEntries(selected, keepAutoFit: false, notifyViewport: true);
     }
 
@@ -420,9 +401,15 @@ public sealed class CadCanvas : UserControl
     private void DrawStatic(CanvasDrawingSession ds)
     {
         DrawGrid(ds);
+        // Pad for direction arrows and order labels which extend past a path's own bounds.
+        const double margin = 64;
+        var lower = World(-margin, _canvas.ActualHeight + margin);
+        var upper = World(_canvas.ActualWidth + margin, -margin);
         for (var pIdx = 0; pIdx < _renderOrder.Length; pIdx++)
         {
-            var path = _renderOrder[pIdx].Path;
+            ref readonly var entry = ref _renderOrder[pIdx];
+            if (!entry.Intersects(lower, upper)) continue;
+            var path = entry.Path;
             if (path.Points.Count == 0 || !IsVisible(path)) continue;
             if (path.Points.Count == 1)
             {
@@ -431,7 +418,7 @@ public sealed class CadCanvas : UserControl
                     ds.FillRectangle(point.X - 2f, point.Y - 2f, 4f, 4f, ResultColor(path.Kind, PlayedRapid));
                 continue;
             }
-            var focused = _focused.Contains(path.Id);
+            var focused = path.IsFocused(_focused);
             var color = path.Kind switch
             {
                 ScenePathKind.Stock => StockColor,
@@ -456,6 +443,7 @@ public sealed class CadCanvas : UserControl
                 ScenePathKind.Source => _sourceDashed,
                 ScenePathKind.Stock => _stockDashed,
                 ScenePathKind.Rapid => _rapidDashed,
+                ScenePathKind.Toolpath or ScenePathKind.Finished when IsPlanStale => _stockDashed,
                 _ => null
             };
             // Clip each segment in double precision before conversion to float; distant engineering
@@ -799,7 +787,7 @@ public sealed class CadCanvas : UserControl
         { _dragging = true; _lastPointer = p.Position; _canvas.CapturePointer(e.Pointer); e.Handled = true; return; }
         if (!p.Properties.IsLeftButtonPressed) return;
         var hit = HitTest(p.Position.X, p.Position.Y);
-        if (hit is not null) ContourPicked?.Invoke(this, new ContourPickedEventArgs(hit, (e.KeyModifiers & VirtualKeyModifiers.Control) != 0));
+        if (hit is not null) ContourPicked?.Invoke(this, hit.Pick((e.KeyModifiers & VirtualKeyModifiers.Control) != 0));
         e.Handled = true;
     }
     private void Moved(object sender, PointerRoutedEventArgs e)
@@ -817,7 +805,7 @@ public sealed class CadCanvas : UserControl
         if (wasDragging) NotifyViewport();
     }
 
-    private string? HitTest(double x, double y)
+    private ScenePath? HitTest(double x, double y)
     {
         // Test contour edges first so clicking parts/holes inside a motherboard
         // selects them instead of always hitting the motherboard interior.
@@ -825,7 +813,7 @@ public sealed class CadCanvas : UserControl
         var world = World(x, y);
         var worldTolerance = (9d + 1e-3) / _scale;
         var canRejectByBounds = double.IsFinite(world.X) && double.IsFinite(world.Y) && double.IsFinite(worldTolerance);
-        string? id = null;
+        ScenePath? hit = null;
 
         for (var eIdx = 0; eIdx < _entries.Length; eIdx++)
         {
@@ -854,13 +842,13 @@ public sealed class CadCanvas : UserControl
                 if (distance < best)
                 {
                     best = distance;
-                    id = path.Id;
+                    hit = path;
                     if (canRejectByBounds)
                         worldTolerance = (Math.Sqrt(best) + 1e-3) / _scale;
                 }
             }
         }
-        if (id is not null) return id;
+        if (hit is not null) return hit;
 
         for (var eIdx = 0; eIdx < _entries.Length; eIdx++)
         {
@@ -874,7 +862,7 @@ public sealed class CadCanvas : UserControl
                  world.Y < entry.MinY || world.Y > entry.MaxY))
                 continue;
 
-            if (ContainsPoint(path.Points, world)) return path.Id;
+            if (ContainsPoint(path.Points, world)) return path;
         }
 
         return null;

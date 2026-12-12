@@ -568,12 +568,16 @@ public sealed partial class MainWindow : Window
 
     private void Canvas_Picked(object? sender, ContourPickedEventArgs args)
     {
+        var sheet = args.SheetId ?? args.Id;
         if (_session.IsBatchMode && !_session.HasStalePlan && _session.BatchResult?.Programs.Any(p =>
-                string.Equals(p.SheetContourId, args.Id, StringComparison.Ordinal)) == true)
+                string.Equals(p.SheetContourId, sheet, StringComparison.Ordinal)) == true)
         {
-            ViewModel.SelectBatchProgramCommand.Execute(args.Id);
-            OpenResultsPanel(WorkbenchResultRoute.Code);
-            return;
+            ViewModel.SelectBatchProgramCommand.Execute(sheet);
+            if (args.SheetId is null)
+            {
+                OpenResultsPanel(WorkbenchResultRoute.Code);
+                return;
+            }
         }
         var row = _session.Contours.FirstOrDefault(c => c.Id == args.Id);
         if (row is null) return;
@@ -676,6 +680,11 @@ public sealed partial class MainWindow : Window
             Preview.FitToContent();
         }
         finally { _syncingViewport = false; }
+    }
+    private void FitCutting_Click(object sender, RoutedEventArgs e)
+    {
+        if (!Preview.FitToCuttingArea())
+            ViewModel.ShowNotice("未找到切削轨迹", "当前 NC 没有可预览的进给运动。", NoticeSeverity.Info);
     }
     private void LocateSelection_Click(object sender, RoutedEventArgs e) => FocusSelectionOnCanvas();
     private void ShowResults_Click(object sender, RoutedEventArgs e) => OpenResultsPanel(ViewModel.IsNcDocument ? null : WorkbenchResultRoute.Summary);

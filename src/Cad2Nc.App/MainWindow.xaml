@@ -72,7 +72,10 @@
                                 <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                     <Button x:Name="ShowLeftButton" Content="轮廓" Click="ToggleLeft_Click" Visibility="Collapsed" Style="{StaticResource CanvasToolbarButtonStyle}" />
                                     <Button Content="适应窗口" Click="Fit_Click" Style="{StaticResource CanvasToolbarButtonStyle}" ToolTipService.ToolTip="适应窗口（F）" />
-                                    <Button Click="LocateSelection_Click" Style="{StaticResource CanvasToolbarButtonStyle}" ToolTipService.ToolTip="定位选中轮廓" AutomationProperties.Name="定位选中轮廓">
+                                    <Button Content="适应切削区" Click="FitCutting_Click" Visibility="{x:Bind ViewModel.IsNcDocument, Mode=OneWay}"
+                                        Style="{StaticResource CanvasToolbarButtonStyle}" AutomationProperties.AutomationId="FitCuttingButton"
+                                        ToolTipService.ToolTip="仅按进给运动缩放。按 F 恢复完整轨迹。" />
+                                    <Button Visibility="{x:Bind ViewModel.HasDocument, Mode=OneWay}" Click="LocateSelection_Click" Style="{StaticResource CanvasToolbarButtonStyle}" ToolTipService.ToolTip="定位选中轮廓" AutomationProperties.Name="定位选中轮廓">
                                         <FontIcon Glyph="&#xE81E;" FontSize="13" />
                                     </Button>
                                 </StackPanel>
