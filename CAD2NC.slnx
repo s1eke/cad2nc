@@ -4,4 +4,5 @@
   <Project Path="src/Cad2Nc.App/Cad2Nc.App.csproj" />
   <Project Path="src/Cad2Nc.Cli/Cad2Nc.Cli.csproj" />
   <Project Path="tests/Cad2Nc.Tests/Cad2Nc.Tests.csproj" />
+  <Project Path="tests/Cad2Nc.Benchmarks/Cad2Nc.Benchmarks.csproj" />
 </Solution>

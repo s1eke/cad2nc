@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Cad2Nc.Application/Cad2Nc.Application.csproj" />
+    <None Update="outputs-2.9.1.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../fixtures/lnc_sheet_mm.dxf" Link="lnc_sheet_mm.dxf" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../examples/lnc_sheet_mm-2.9.1.nc" Link="playback.nc" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
