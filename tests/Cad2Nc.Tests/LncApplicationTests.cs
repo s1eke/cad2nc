@@ -354,6 +354,31 @@ public sealed class LncApplicationTests : IDisposable
     }
 
     [Fact]
+    public async Task PublishedExampleMatchesTheCommandLineContract()
+    {
+        var source = Fixture("lnc_sheet_mm.dxf");
+        var nc = PathFor("output.nc");
+        var json = PathFor("summary.json");
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var exit = await CommandLine.RunAsync(["--convert", source, "--output", nc, "--summary", json,
+            "--accept-import-diagnostics"], output, error);
+        Assert.True(exit == 0, error.ToString());
+        var summary = JsonNode.Parse(File.ReadAllText(json))!.AsObject();
+        Assert.True(JsonNode.DeepEquals(summary, JsonNode.Parse(output.ToString())));
+        var version = typeof(CommandLine).Assembly.GetName().Version!.ToString(3);
+        var examples = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(source)!, "../../examples"));
+        Assert.Equal(File.ReadAllBytes(Path.Combine(examples, "lnc_sheet_mm-2.9.1.nc")), File.ReadAllBytes(nc));
+        Assert.Equal(version, summary["application_version"]!.GetValue<string>());
+        Assert.True(summary["accepted_import_diagnostics"]!.GetValue<bool>());
+        Assert.False(summary["assumed_millimetres"]!.GetValue<bool>());
+        Assert.Equal("strict", summary["import_summary"]!["policy"]!.GetValue<string>());
+        Assert.Equal(1, summary["import_summary"]!["millimetresPerUnit"]!.GetValue<double>());
+        Assert.Equal("C0001", summary["import_summary"]!["sheets"]![0]!["id"]!.GetValue<string>());
+        Assert.Matches("^[A-F0-9]{64}$", summary["request_fingerprint"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task DefaultCliUsesLncFixtureAndManualCoordinatesOverrideOriginOnly()
     {
         var source = Fixture("lnc_sheet_mm.dxf");
