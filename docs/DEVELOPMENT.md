@@ -11,19 +11,23 @@
 - `src/Cad2Nc.App`：WinUI 3 桌面壳层，按模块化 View（`TitleBarView`、`SimpleDockView`、`ContourPanelView`、`ParameterPanelView`、`ResultsDrawerView`、`SettingsPageView`、`GuidePageView`、`ToastNotificationView`）与终末地主题令牌/控件模板组织。
 - `src/Cad2Nc.Cli`：无界面命令行转换入口，与 GUI 共用核心规划与后处理逻辑。
 
+生成时由 MachiningCoordinator 为每块板创建 NcProgramResult。该对象关联计划、预览文本、机床文本和各自的运动行号。回放、复制、批量写出复用这份结果。读取外部程序时，解析与预览共用按偏移定位的 NcSourceLines。
+
+WorkbenchSession 的文档、编辑、生成流程分别放在 Session 下的分部类中。参数草稿由 ParameterEditorViewModel 管理，筛选由 ContourListViewModel 管理。每次状态提交后统一更新相关绑定，平移缩放和回放逐帧变化单独处理。
+
 ## 版本规则
 
-`Directory.Build.props` 中的 `Version` 是唯一版本来源。需要发新版时，默认只递增最后一位，例如 `2.9.0 → 2.9.1`。前两位仅在项目负责人明确指定时调整。任务和设置的 schema 版本独立于应用版本。
+`Directory.Build.props` 中的 `Version` 是唯一版本来源。同一轮功能和修复可以分多次提交。全部工作收齐后统一更新一次版本号、变更记录和示例，按同一版本复跑发布检查。任务和设置的 schema 版本独立于应用版本。
 
 当前发布工具只接受三段非负整数的稳定版本，每段范围为 `0–65534`，不允许多余前导零；暂不支持 `-beta` 等预发布后缀或构建元数据。`AssemblyVersion`、`FileVersion` 和 Windows 应用清单自动派生为 `$(Version).0`；应用清单从模板在构建时生成，不再手动维护版本字段。安装器、CLI 摘要、示例和发布检查均读取同一版本。
 
 ## GitHub 自动检查与发布
 
-Windows 工作流在 push、pull request 和手动触发时运行两个独立作业：完整构建及示例复现、依赖审计。构建和审计只有 `contents: read` 权限。建议将两个作业都设为合并前必需检查；测试报告会保存在 Actions 的构建产物中。
+Windows 工作流在 push、pull request 和手动触发时运行两个独立作业：完整构建与样例和输出回归、依赖审计。构建和审计只有 `contents: read` 权限。建议将两个作业都设为合并前必需检查；测试报告会保存在 Actions 的构建产物中。
 
 推送 `v主版本.次版本.修订号` tag 时，两个作业全部通过后，额外的发布作业自动创建 GitHub Release，提供 Windows x64 安装 EXE、对应源码 ZIP 及两份 SHA-256 校验文件。发布作业单独使用 `contents: write` 和 GitHub 自动提供的 `GITHUB_TOKEN`，无需额外配置个人访问令牌；分支 push、pull request 和手动检查不会发布。
 
-tag 必须与 `Directory.Build.props` 中的 `Version` 完全对应。[CHANGELOG.md](../CHANGELOG.md) 按版本倒序记录变更，标题格式为 `## 2.9.1`。安装包附带完整更新记录，GitHub Release 使用对应版本的条目。
+tag 必须与 `Directory.Build.props` 中的 `Version` 完全对应。[CHANGELOG.md](../CHANGELOG.md) 按版本倒序记录变更，标题格式为 `## 3.0.0`。安装包附带完整更新记录，GitHub Release 使用对应版本的条目。
 
 1. 修改唯一的 `Version`，在 `CHANGELOG.md` 顶部添加新版本的条目，更新当前示例和需要同步的文档。
 2. 运行 `./build.ps1`、`./scripts/generate_example.ps1 -VerifyOnly`、`./scripts/test_release_workflow.ps1` 和 `./scripts/audit_dependencies.ps1`，确认构建与检查通过。
@@ -49,15 +53,28 @@ git push origin "v$version"
 
 审计使用显式官方数据源，覆盖直接和传递依赖、所有严重级别；NU1900–NU1905 全部视为错误。服务不可用也失败，不会报告“无漏洞”，不会自动升级依赖。普通构建关闭内联审计以与该作业分开；构建成功不能代替审计成功。机制见 [NuGet 官方审计说明](https://learn.microsoft.com/en-us/nuget/concepts/auditing-packages)。
 
+## 性能与机床输出回归
+
+在仓库根目录完成锁定还原后，用独立的 PowerShell 会话运行下列命令。固定分层编译选项便于同机对比。
+
+```powershell
+$env:DOTNET_TieredCompilation = '0'
+dotnet run --project tests/Cad2Nc.Benchmarks -c Release --no-restore
+```
+
+程序以固定合成样本测量导入、已载入文档与列表同步、单次编辑、视口更新、稳定起刀、回放校验与外部 NC 解析。每项先预热，输出时间中位数及当前线程分配量。耗时仅供同机比较。Windows CI 会检查列表和选择更新次数，并在输出哈希与 2.9.1 对照文件不一致时停止发布。验收方法与测量范围见 [验证记录](VALIDATION.md)。
+
 ## 文档截图刷新
 
 在交互式 Windows 桌面终端运行 `./scripts/capture_doc_screenshots.ps1`，会自动以隔离临时配置（不含个人路径）和公开合成图纸启动 `dist/CAD2NC/CAD2NC.exe`，依次刷新 `docs/images/` 下的简单模式、高级模式（明/暗）、窄屏、设置页、旧结果待更新和 NC 阅读器截图。
+
+同一终端运行 `./scripts/capture_doc_screenshots.ps1 -CheckWorkbench` 可对隔离的真实窗口执行输入、双板导出取消、宽度断点和代码选择检查。可用 `-Executable` 指定本次构建的程序。运行需要交互式桌面和允许执行该构建的系统策略。
 
 ## 许可及源码包
 
 还原后可单独运行 `./scripts/verify_licenses.ps1`。它核对 App 还原资产中的全部包及下载依赖、逐版本许可与元数据、字节数和 SHA-256。许可归档保持原始字节，不做 Git 换行转换。
 
-构建和发布校验共用 `scripts/release_source_files.ps1`；源码包包含仓库配置、CI、全部文档和公开示例，排除编译缓存及本地用户文件。源码 ZIP 和安装包均生成 SHA-256 文件。发行时将安装包、源码 ZIP 和校验文件放到 GitHub Releases；不要提交 dist 目录。
+构建和发布校验共用 `scripts/release_source_files.ps1`；源码包包含仓库配置、CI、全部文档和公开示例，排除编译缓存及本地用户文件。源码 ZIP、安装包以及可选便携 ZIP 均生成 SHA-256 文件。发行时将安装包、源码 ZIP 和校验文件放到 GitHub Releases；不要提交 dist 目录。
 
 ## 历史 UI 验证工具
 
