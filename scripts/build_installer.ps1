@@ -4,6 +4,7 @@ param(
     [string]$PublishDirectory = 'dist/CAD2NC',
     [string]$OutputDirectory = 'dist',
     [string]$InnoSetupCompiler,
+    [ValidatePattern('\A[0-9A-Fa-f]{40}\z')][string]$CodeSigningThumbprint,
     [string]$Version
 )
 Set-StrictMode -Version Latest
@@ -28,10 +29,19 @@ foreach ($required in @('CAD2NC.exe','CAD2NC.dll','CAD2NC.pri','CAD2NC.runtimeco
 $payloadVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $publish 'CAD2NC.dll')).ProductVersion.Split('+')[0]
 if ($payloadVersion -ne $Version) { throw "Published payload version $payloadVersion does not match installer version $Version." }
 New-Item -ItemType Directory -Force -Path $output | Out-Null
-& $compiler '/Qp' "/DAppVersion=$Version" "/DPublishDirectory=$publish" "/DInstallerOutputDirectory=$output" (Join-Path $projectRoot 'installer/CAD2NC.iss')
+$signer = $null
+$signOptions = @()
+if ($PSBoundParameters.ContainsKey('CodeSigningThumbprint')) {
+    . (Join-Path $PSScriptRoot 'code_signing.ps1')
+    $signer = Get-Cad2NcSigner $CodeSigningThumbprint
+    Assert-Cad2NcSignedPayload $publish $signer
+    $signOptions = @('/DCad2NcSign', (Get-Cad2NcInnoSignOption $signer))
+}
+& $compiler '/Qp' "/DAppVersion=$Version" "/DPublishDirectory=$publish" "/DInstallerOutputDirectory=$output" @signOptions (Join-Path $projectRoot 'installer/CAD2NC.iss')
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed (exit $LASTEXITCODE)." }
 $installer = Join-Path $output "CAD2NC-Setup-$Version-x64.exe"
 if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) { throw 'Inno Setup did not produce the expected installer.' }
+if ($signer) { Assert-Cad2NcPublisher $installer $signer }
 $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText($installer + '.sha256', "$hash  $([IO.Path]::GetFileName($installer))`n", [Text.UTF8Encoding]::new($false))
 Write-Host "Installer: $installer"

@@ -64,6 +64,26 @@ dotnet run --project tests/Cad2Nc.Benchmarks -c Release --no-restore
 
 程序以固定合成样本测量导入、已载入文档与列表同步、单次编辑、视口更新、稳定起刀、回放校验与外部 NC 解析。每项先预热，输出时间中位数及当前线程分配量。耗时仅供同机比较。Windows CI 会检查列表和选择更新次数，并在输出哈希与 2.9.1 对照文件不一致时停止发布。验收方法与测量范围见 [验证记录](VALIDATION.md)。
 
+## Windows 签名与验收
+
+启用 Smart App Control 的电脑可能拦截没有可信签名或信誉记录的新二进制文件。需要签名时，先由发布者向受信任的机构取得代码签名证书，确保 Windows 当前用户的个人证书存储区可以访问私钥。仅在受控的发布机器上签名，核对提交、依赖清单和签名者身份。仓库不接收私钥或 PFX。
+
+```powershell
+# 查看可选代码签名证书。选择经授权的发布者，将其指纹放入进程环境变量。
+Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Select-Object Subject, Thumbprint, NotAfter
+dotnet restore CAD2NC.slnx --locked-mode
+./scripts/test_installer_modes.ps1 -CodeSigningThumbprint $env:CAD2NC_SIGNING_THUMBPRINT
+./build.ps1 -PortableZip -CodeSigningThumbprint $env:CAD2NC_SIGNING_THUMBPRINT
+$version = (./scripts/release_metadata.ps1).Version
+./scripts/verify_signatures.ps1 -InstallerPath "dist/CAD2NC-Setup-$version-x64.exe" -RequireTrusted
+```
+
+指纹只用于选择证书。脚本检查当前信任链、代码签名用途和私钥，拒绝缺失或自签名证书。发布程序在 EXE 自检前签名。构建只给项目四个二进制文件以及已审核的 ACadSharp、NetTopologySuite、QRCoder 中未签名的文件签名，保留供应商的有效签名。发现未知未签名文件或无效签名时中止。签名和时间戳摘要使用 SHA-256，时间戳服务为 [DigiCert RFC 3161](https://knowledge.digicert.com/general-information/rfc3161-compliant-time-stamp-authority-server)。Inno Setup 在编译期调用同一证书签署安装器、临时副本和卸载程序。最后写入校验文件。
+
+未指定证书时保持无签名构建。普通 CI 无发布者私钥。运行 ./scripts/verify_signatures.ps1 可只读检查安装载荷，不使用 -RequireTrusted 时仅报告问题。./scripts/test_signing.ps1 生成一次性证书测试空白安装器的签名接口，验证该证书不受信任，随后删除样本和密钥。该测试不会安装程序，也不会向系统证书存储区添加信任。
+
+受信任的本地证书链仍需对照 [Microsoft 发布者要求](https://learn.microsoft.com/en-us/windows/apps/develop/smart-app-control/code-signing-for-smart-app-control) 核实。签名后还要在启用 Smart App Control 的目标系统验证安装、启动、转换和卸载。详见 [Inno Setup 签名说明](https://jrsoftware.org/inno-setup/documentation/topic_setup_signtool.htm)。
+
 ## 文档截图刷新
 
 在交互式 Windows 桌面终端运行 `./scripts/capture_doc_screenshots.ps1`，会自动以隔离临时配置（不含个人路径）和公开合成图纸启动 `dist/CAD2NC/CAD2NC.exe`，依次刷新 `docs/images/` 下的简单模式、高级模式（明/暗）、窄屏、设置页、旧结果待更新和 NC 阅读器截图。

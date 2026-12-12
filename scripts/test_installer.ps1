@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string]$InstallerPath,
     [switch]$StaticOnly,
     [switch]$HostedRunner,
-    [switch]$CheckUpgrade
+    [switch]$CheckUpgrade,
+    [switch]$CheckInstalledWorkbench
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -150,11 +151,32 @@ try {
     if (Test-Path -LiteralPath (Join-Path $installDirectory 'CAD2NC.exe')) { throw 'The running-app guard modified installation files.' }
 } finally { $guiLock.Dispose() }
 
-$uninstaller = Join-Path $installDirectory 'unins000.exe'
+function Get-TestUninstaller {
+    # The Inno suffix may change when a stopped uninstaller is pending deletion.
+    # Match only a local file in this test's exact installation, never shell out
+    # to a command line taken from the registry.
+    $entry = Get-ItemProperty -LiteralPath $uninstallKey
+    if ($entry.InstallLocation.TrimEnd('\') -ne $installDirectory) { throw 'Unexpected installation location.' }
+    $files = @(Get-ChildItem -LiteralPath $installDirectory -File -Filter 'unins*.exe' |
+        Where-Object { $_.Name -match '^unins\d{3,}\.exe$' -and !$_.LinkType -and
+            $entry.UninstallString -in $_.FullName, ('"' + $_.FullName + '"') })
+    if ($files.Count -ne 1) { throw "No unique test uninstaller matches the registration: $($entry.UninstallString)" }
+    Write-Host "Registered test uninstaller: $($files[0].Name)"
+    return $files[0].FullName
+}
+
+function Assert-SetupMode([string]$LogFile, [int]$Expected) {
+    $logPath = Join-Path $testRoot $LogFile
+    $logText = Get-Content -LiteralPath $logPath -Raw
+    if (!$logText.Contains("CAD2NC mode=$Expected;")) { throw "Expected install mode $Expected in $LogFile." }
+    Write-Host "PASS $LogFile mode=$Expected"
+}
+
 try {
     Invoke-TestProcess $installer ($installArguments + "/LOG=$(Join-Path $testRoot 'install.log')")
     $current = $metadata.ProductVersion.Trim()
     Assert-InstalledVersion $current
+    Assert-SetupMode 'install.log' 0
     Write-Host "PASS clean per-user install $current and running-app guard"
     # Reinstall the same artifact and retain a user-created file that is not
     # part of the installer payload. All mutations remain in this test tree.
@@ -162,6 +184,7 @@ try {
     [IO.File]::WriteAllText($userFile, '{"test":"preserve-user-file"}')
     Invoke-TestProcess $installer ($installArguments + "/LOG=$(Join-Path $testRoot 'reinstall.log')")
     Assert-InstalledVersion $current
+    Assert-SetupMode 'reinstall.log' 2
     if ([IO.File]::ReadAllText($userFile) -cne '{"test":"preserve-user-file"}') { throw 'Reinstallation changed a user-created file.' }
     $summary = Join-Path $testRoot 'installed-smoke.json'
     Invoke-TestProcess (Join-Path $installDirectory 'CAD2NC.exe') @('--convert',(Join-Path $projectRoot 'tests/fixtures/lnc_sheet_mm.dxf'),'--output',(Join-Path $testRoot 'installed-smoke.nc'),'--summary',$summary,'--accept-import-diagnostics')
@@ -171,7 +194,10 @@ try {
         (Get-FileHash -LiteralPath (Join-Path $projectRoot "examples/lnc_sheet_mm-$current.nc")).Hash) {
         throw 'Installed EXE conversion differs from the published fixture.'
     }
-    Invoke-TestProcess $uninstaller @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$(Join-Path $testRoot 'uninstall.log')")
+    if ($CheckInstalledWorkbench) {
+        & (Join-Path $PSScriptRoot 'capture_doc_screenshots.ps1') -Executable (Join-Path $installDirectory 'CAD2NC.exe') -CheckWorkbench -OutputDirectory (Join-Path $testRoot 'ui')
+    }
+    Invoke-TestProcess (Get-TestUninstaller) @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$(Join-Path $testRoot 'uninstall.log')")
     if ((Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath (Join-Path $installDirectory 'CAD2NC.exe')) -or -not (Test-Path -LiteralPath $userFile)) {
         throw 'Uninstall did not remove its registration/files while preserving user-created files.'
     }
@@ -184,25 +210,28 @@ try {
         $restoreArguments = @($installArguments | Where-Object { $_ -notlike '/DIR=*' })
         Invoke-TestProcess $installer ($restoreArguments + "/LOG=$(Join-Path $testRoot 'upgrade.log')")
         Assert-InstalledVersion $current
+        Assert-SetupMode 'upgrade.log' 1
         if ((Get-FileHash -LiteralPath $userFile).Hash -ne $userHash) { throw 'Upgrade changed user data.' }
         Write-Host "PASS upgrade 2.9.1 to $current, previous directory and user data"
         $programHash = (Get-FileHash -LiteralPath (Join-Path $installDirectory 'CAD2NC.exe')).Hash
         Invoke-TestProcess $previous ($installArguments + "/LOG=$(Join-Path $testRoot 'downgrade.log')") -ExpectFailure
+        Assert-SetupMode 'downgrade.log' 4
         Assert-InstalledVersion $current
         if ((Get-FileHash -LiteralPath (Join-Path $installDirectory 'CAD2NC.exe')).Hash -ne $programHash) {
             throw 'Downgrade changed installed files.'
         }
-        Invoke-TestProcess $uninstaller @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$(Join-Path $testRoot 'uninstall-upgrade.log')")
+        Invoke-TestProcess (Get-TestUninstaller) @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$(Join-Path $testRoot 'uninstall-upgrade.log')")
         if ((Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath (Join-Path $installDirectory 'CAD2NC.exe')) -or
             (Get-FileHash -LiteralPath $userFile).Hash -ne $userHash) { throw 'Upgrade uninstall failed.' }
         Write-Host 'PASS downgrade refusal, final uninstall and preservation of user data'
     }
 } finally {
     # Cleanup only the installation created above, using its own uninstaller.
-    if ((Test-Path -LiteralPath $uninstaller) -and (Test-Path -LiteralPath $uninstallKey)) {
+    if (Test-Path -LiteralPath $uninstallKey) {
         $remaining = Get-ItemProperty -LiteralPath $uninstallKey
         if ($remaining.InstallLocation.TrimEnd('\') -eq $installDirectory) {
-            Invoke-TestProcess $uninstaller @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$(Join-Path $testRoot 'cleanup.log')")
+            try { Invoke-TestProcess (Get-TestUninstaller) @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$(Join-Path $testRoot 'cleanup.log')") }
+            catch { Write-Warning "Test-only cleanup failed: $_" }
         }
     }
 }

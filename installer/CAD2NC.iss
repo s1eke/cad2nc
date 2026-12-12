@@ -51,6 +51,11 @@ OutputBaseFilename=CAD2NC-Setup-{#AppVersion}-x64
 Compression=lzma2
 SolidCompression=yes
 SetupLogging=yes
+#ifdef Cad2NcSign
+; Inno must sign the temporary setup engine and the uninstaller as well as Setup.
+SignTool=cad2nc
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "chinesesimp"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"

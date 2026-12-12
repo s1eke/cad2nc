@@ -5,6 +5,7 @@ param(
     [string]$OutputDirectory = 'dist/CAD2NC',
     [string]$NuGetConfig,
     [string]$InnoSetupCompiler,
+    [ValidatePattern('\A[0-9A-Fa-f]{40}\z')][string]$CodeSigningThumbprint,
     [switch]$NoRestore,
     [switch]$SkipTests,
     [switch]$IsolatedBuildProfile,
@@ -55,6 +56,11 @@ try {
         Assert-NativeSuccess 'Restore'
     }
     & (Join-Path $projectRoot 'scripts/verify_licenses.ps1')
+    $signer = $null
+    if ($PSBoundParameters.ContainsKey('CodeSigningThumbprint')) {
+        . (Join-Path $projectRoot 'scripts/code_signing.ps1')
+        $signer = Get-Cad2NcSigner $CodeSigningThumbprint
+    }
     if (-not $SkipTests) {
         & $dotnet test tests/Cad2Nc.Tests/Cad2Nc.Tests.csproj --no-restore -c $Configuration '-p:NuGetAudit=false' --logger 'console;verbosity=minimal' --logger 'trx;LogFileName=release.trx' --results-directory (Join-Path $projectRoot 'build/test-results')
         Assert-NativeSuccess 'Tests'
@@ -109,6 +115,11 @@ try {
         $_.Name -match '^(python(?:\d+(?:\.\d+)*)?\.(?:dll|exe)|dwg2dxf\.exe|libredwg.*\.dll|_?libredwg.*\.(?:dll|pyd)|base_library\.zip)$'
     })
     if ($forbidden.Count -ne 0) { throw 'Unexpected Python or LibreDWG runtime in the C# release.' }
+    if ($signer) {
+        Invoke-Cad2NcPayloadSigning $stage $signer
+    } else {
+        Write-Host 'Unsigned build. Smart App Control may block this program. Use -CodeSigningThumbprint with a trusted publisher certificate.'
+    }
     $smokeBase = Join-Path $projectRoot ('build/smoke-' + [Guid]::NewGuid().ToString('N'))
     $smokeNc = $smokeBase + '.nc'; $smokeJson = $smokeBase + '.json'
     $start = [System.Diagnostics.ProcessStartInfo]::new((Join-Path $stage 'CAD2NC.exe'))
@@ -151,7 +162,9 @@ try {
     # Compile only after the complete payload has passed its smoke test. Keep
     # incomplete installers in build/ so dist/ contains completed artifacts.
     $installerStage = Join-Path $projectRoot ('build/installer-' + [Guid]::NewGuid().ToString('N'))
-    & (Join-Path $projectRoot 'scripts/build_installer.ps1') -PublishDirectory $stage -OutputDirectory $installerStage -InnoSetupCompiler $compiler -Version $appVersion
+    $installerOptions = @{}
+    if ($signer) { $installerOptions.CodeSigningThumbprint = $signer.Thumbprint }
+    & (Join-Path $projectRoot 'scripts/build_installer.ps1') -PublishDirectory $stage -OutputDirectory $installerStage -InnoSetupCompiler $compiler -Version $appVersion @installerOptions
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $output) | Out-Null
     if (Test-Path -LiteralPath $output) {
         # Archive the previous build. All move targets are verified workspace paths.

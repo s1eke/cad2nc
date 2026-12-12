@@ -1,6 +1,6 @@
 #Requires -Version 7.0
 [CmdletBinding()]
-param()
+param([ValidatePattern('\A[0-9A-Fa-f]{40}\z')][string]$CodeSigningThumbprint)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
@@ -105,12 +105,21 @@ begin
   end;
 end;
 '@
+$signer = $null
+$signOptions = @()
+if ($PSBoundParameters.ContainsKey('CodeSigningThumbprint')) {
+    . (Join-Path $PSScriptRoot 'code_signing.ps1')
+    $signer = Get-Cad2NcSigner $CodeSigningThumbprint
+    $header = $header.Replace('[Setup]', "[Setup]`r`nSignTool=cad2nc`r`nSignedUninstaller=yes")
+    $signOptions = @((Get-Cad2NcInnoSignOption $signer))
+}
 $harness = $header + "`r`n" + $logicMatch.Groups[1].Value + "`r`n" + $checks.Replace('__RESULT_PATH__', $resultLiteral)
 $harnessPath = Join-Path $testRoot 'installer-mode-tests.iss'
 [IO.File]::WriteAllText($harnessPath, $harness, [Text.UTF8Encoding]::new($true))
-& $compiler '/Qp' "/O$testRoot" $harnessPath
+& $compiler '/Qp' "/O$testRoot" @signOptions $harnessPath
 if ($LASTEXITCODE -ne 0) { throw 'Installer mode test harness did not compile.' }
 $testExecutable = Join-Path $testRoot 'installer-mode-tests.exe'
+if ($signer) { Assert-Cad2NcPublisher $testExecutable $signer }
 $start = [Diagnostics.ProcessStartInfo]::new($testExecutable)
 $start.UseShellExecute = $false
 $start.CreateNoWindow = $true

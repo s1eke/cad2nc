@@ -50,12 +50,19 @@ jobs:
           DOTNET_TieredCompilation: '0'
         run: dotnet run --project tests/Cad2Nc.Benchmarks -c Release --no-restore
       - name: Verify reproducible example
-        run: ./scripts/generate_example.ps1 -VerifyOnly
+        run: |
+          ./scripts/generate_example.ps1 -VerifyOnly
+          dotnet build src/Cad2Nc.Cli/Cad2Nc.Cli.csproj -c Release --no-restore
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/generate_example.ps1 -Executable src/Cad2Nc.Cli/bin/Release/net10.0/CAD2NC.Cli.exe -VerifyOnly
+      - name: Test the Inno signing hook on an untrusted disposable fixture
+        run: ./scripts/test_signing.ps1
       - name: Validate installer and release assets
         run: |
           $release = ./scripts/release_metadata.ps1 -ArtifactsDirectory dist
           ./scripts/test_installer.ps1 -InstallerPath "dist/CAD2NC-Setup-$($release.Version)-x64.exe" -StaticOnly
-      - name: Install, upgrade, roll back attempt, and uninstall on the disposable VM
+          ./scripts/verify_signatures.ps1 -InstallerPath "dist/CAD2NC-Setup-$($release.Version)-x64.exe"
+      - name: Install, upgrade, reject downgrade and uninstall on the disposable VM
         if: ${{ !cancelled() && steps.published.outcome == 'success' && runner.environment == 'github-hosted' }}
         env:
           CAD2NC_RUNNER_KIND: ${{ runner.environment }}
@@ -78,6 +85,18 @@ jobs:
           path: build/desktop-check/*.png
           if-no-files-found: warn
           retention-days: 7
+      - name: Stage this installer for compatibility checks
+        if: ${{ !cancelled() && steps.published.outcome == 'success' && github.event_name != 'pull_request' && startsWith(github.ref, 'refs/heads/') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: installer-test-${{ github.sha }}
+          path: |
+            dist/CAD2NC-Setup-*.exe
+            dist/CAD2NC-Setup-*.exe.sha256
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
       - name: Upload release downloads
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@v7
@@ -101,6 +120,32 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
           retention-days: 14
+
+  compatibility:
+    needs: build
+    if: ${{ !cancelled() && needs.build.outputs.version && github.event_name != 'pull_request' && startsWith(github.ref, 'refs/heads/') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The ARM runner tests x64 emulation. We ship only the x64 payload.
+        image: [windows-2022, windows-11-arm]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: installer-test-${{ github.sha }}
+          path: dist
+      - name: Exercise the same x64 installer and installed workbench
+        env:
+          CAD2NC_RUNNER_KIND: ${{ runner.environment }}
+          APP_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, OSArchitecture
+          ./scripts/test_installer.ps1 -InstallerPath "dist/CAD2NC-Setup-$env:APP_VERSION-x64.exe" -HostedRunner -CheckUpgrade -CheckInstalledWorkbench
 
   dependency-audit:
     runs-on: windows-2025
