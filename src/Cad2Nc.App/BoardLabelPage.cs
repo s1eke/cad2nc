@@ -26,6 +26,29 @@ internal sealed record BoardLabelPage(Grid Root, Image Qr, int Modules)
     private const double DiagramWidth = 54;
     private const double DiagramHeight = 102;
 
+    // The screen preview has its own visual. The print document creates a separate
+    // 60 × 40 mm page for each board using the printer's imageable area and DPI.
+    public Viewbox CreatePreview()
+    {
+        var preview = new Viewbox
+        {
+            Child = Root,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            MaxWidth = 2 * WidthDip,
+            MaxHeight = 2 * HeightDip,
+            Stretch = Stretch.Uniform
+        };
+        preview.SizeChanged += (_, args) =>
+        {
+            var size = args.NewSize;
+            if (size.Width <= 0 || size.Height <= 0) return;
+            var dpi = (uint)Math.Round(96 * (preview.XamlRoot?.RasterizationScale ?? 1));
+            var layout = new BoardLabelLayout(0, 0, size.Width, size.Height);
+            Qr.Width = Qr.Height = layout.QrSide(Modules, dpi, dpi);
+        };
+        return preview;
+    }
+
     public static async Task<BoardLabelPage> CreateAsync(BoardLabelInfo label)
     {
         var blackBrush = new SolidColorBrush(Colors.Black);

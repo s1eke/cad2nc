@@ -90,6 +90,22 @@ public sealed class CompatibilityTests
     }
 
     [Fact]
+    public void EnlargedLabelPreviewUsesWholeScreenPixelsPerQrModule()
+    {
+        const double w = BoardLabelLayout.LabelWidth, h = BoardLabelLayout.LabelHeight;
+        var preview = new BoardLabelLayout(0, 0, 2 * w, 2 * h);
+        foreach (var dpi in new uint[] { 96, 120, 144, 192 })
+        foreach (var modules in new[] { 69, 73, 77 })
+        {
+            var side = preview.QrSide(modules, dpi, dpi);
+            var pixelsPerModule = side * 2 * dpi / 96 / modules;
+            Assert.InRange(side, 1, BoardLabelLayout.QrColumnWidth);
+            Assert.True(pixelsPerModule >= 2 - 1e-9);
+            Assert.Equal(Math.Round(pixelsPerModule), pixelsPerModule, 8);
+        }
+    }
+
+    [Fact]
     public void ThermalQrFallsBackForUnknownDpiOrVeryDenseData()
     {
         var page = BoardLabelLayout.Fit(230, 160, 4, 8, 220, 144);

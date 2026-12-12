@@ -106,13 +106,12 @@ internal sealed class WinUiPrintingService(
             Content = currentId is null ? "当前母板（请先在结果列表中选择）" : $"当前母板（{currentId}）",
             IsEnabled = currentId is not null
         };
-        var preview = (await BoardLabelPage.CreateAsync(all.Labels[0])).Root;
+        var preview = await BoardLabelPage.CreateAsync(all.Labels[0]);
         if (viewModel.Gate.IsClosingApproved) return null;
-        preview.HorizontalAlignment = HorizontalAlignment.Left;
         var content = new StackPanel { Spacing = 8 };
         content.Children.Add(new TextBlock
         {
-            Text = "标签为 60×40 mm 横向热敏格式；二维码只包含离线板卡身份信息。请在系统打印窗口确认打印机纸张已设为 60×40 mm。",
+            Text = "请在打印窗口选择 60×40 mm 横向热敏纸。下方为放大预览，二维码仅包含离线板卡信息。",
             TextWrapping = TextWrapping.Wrap
         });
         content.Children.Add(allRadio);
@@ -123,7 +122,7 @@ internal sealed class WinUiPrintingService(
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Margin = new Thickness(0, 4, 0, 0)
         });
-        content.Children.Add(preview);
+        content.Children.Add(preview.CreatePreview());
 
         // CreateStyledDialog explicitly applies RequestedTheme = root.ActualTheme + Endfield button styles.
         var dialog = dialogs.CreateStyledDialog("选择打印范围", content, "打印", "取消");
