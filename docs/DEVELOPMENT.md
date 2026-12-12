@@ -96,6 +96,15 @@ $version = (./scripts/release_metadata.ps1).Version
 
 构建和发布校验共用 `scripts/release_source_files.ps1`；源码包包含仓库配置、CI、全部文档和公开示例，排除编译缓存及本地用户文件。源码 ZIP、安装包以及可选便携 ZIP 均生成 SHA-256 文件。发行时将安装包、源码 ZIP 和校验文件放到 GitHub Releases；不要提交 dist 目录。
 
+分支构建还会解压同一份便携包，在隔离的用户配置下运行以下两项高级模式检查。两个脚本均只操作自己启动的窗口，结果保存在 build 目录下各自的测试文件夹中。
+
+```powershell
+./scripts/test_header_layout.ps1
+./scripts/test_workbench_storage.ps1 -NativePickers
+```
+
+布局检查会切换应用明暗主题并测量实际客户区、侧栏和结果区。存储检查验证中文文件名、任务重开、同名覆盖、另存为和目录设置。未指定 -NativePickers 时仅验证系统选择器的打开与取消，跳过填写和提交。测试要求独立交互式桌面，建议在一次性 Windows 虚拟机中运行。
+
 ## 历史 UI 验证工具
 
 `test_workbench_v23.ps1` 和 `test_workbench_playback.ps1` 是 2.5 工作台的历史工具，断言包含旧控件、播放文字和工艺配置，不是当前版本验收套件。需要图纸的模式须显式传入 `-Drawing`，不会读取作者电脑的默认路径。播放脚本要求 4 个轮廓，其中 3 个加工轮廓和 1 个母板；综合脚本需要足够轮廓以检查多选等交互。原私有验收图纸未随仓库提供。

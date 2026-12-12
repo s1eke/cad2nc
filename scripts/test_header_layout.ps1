@@ -44,7 +44,7 @@ $drawingPath = Join-Path $qa ('clean-success' + [IO.Path]::GetExtension($sourceD
 New-Item -ItemType Directory -Path $settingsDirectory -Force | Out-Null
 Copy-Item -LiteralPath $sourceDrawing -Destination $drawingPath
 @{
-    schemaVersion = 1; lastConfig = @{}; lastView = @{}; theme = 'Light'; presets = @(); recentTasks = @()
+    schemaVersion = 1; advancedMode = $true; lastView = @{}; theme = 'Light'; presets = @(); recentTasks = @()
     taskDirectory = (Join-Path $qa 'tasks'); ncDirectory = (Join-Path $qa 'NC')
 } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $settingsPath -Encoding utf8
 
@@ -217,7 +217,7 @@ function Check-CommandBar([int]$WidthDip, [string]$Theme) {
 }
 function Check-WideWorkbench([int]$WidthDip, [string]$Theme) {
     Check (Is-Visible 'ContourList') "$WidthDip DIP $Theme shows the contour inspector"
-    Check (Is-Visible 'PlaybackButton') "$WidthDip DIP $Theme shows the canvas and playback"
+    Check ((Is-Visible 'FitCanvasButton') -and (Is-Visible 'PlaybackButton')) "$WidthDip DIP $Theme shows the canvas and playback"
     Check (Is-Visible 'DiameterBox') "$WidthDip DIP $Theme shows the parameter inspector"
     Check (-not (Is-Visible 'CompactNavigation')) "$WidthDip DIP $Theme hides compact navigation"
     $left = Bounds 'ContourList'; $right = Bounds 'DiameterBox'; $scale = Scale
@@ -243,36 +243,38 @@ function Check-CentralResults {
     Check ($strip.Left -ge $afterLeft.Right - 2 * $scale -and $strip.Right -le $afterRight.Left + 2 * $scale) 'The result strip stays between the CAD inspectors'
     $tabs = Bounds 'ResultTabs'
     Check ($tabs.Left -ge $afterLeft.Right - 2 * $scale -and $tabs.Right -le $afterRight.Left + 2 * $scale) 'Expanded result tabs stay between the CAD inspectors'
-    $tab = Find-Id 'NcCodeTab'; Assert-Owned $tab
+    $tab = Find-Name 'NC 代码'; Assert-Owned $tab
     $tab.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    Wait-Until { Is-Visible 'CopyNcButton' } 'NC source tab is ready'
     Invoke-Id 'ExpandResultsButton'
-    Wait-Until { -not (Is-Visible 'PlaybackButton') -and (Is-Visible 'CopyNcButton') } 'Source expands into the central large view'
+    # Playback is available in the results drawer too. The Fit button belongs only to the canvas.
+    Wait-Until { -not (Is-Visible 'FitCanvasButton') -and (Is-Visible 'CopyNcButton') } 'Source expands into the central large view'
     Check ((Is-Visible 'ContourList') -and (Is-Visible 'ToolParametersExpander')) 'Large source view preserves both CAD inspectors'
     $largeRightPanel = Bounds 'RightPanel'; $largeLeftPanel = Bounds 'LeftPanel'
     Check ([Math]::Abs($largeRightPanel.Height - $beforeRightPanel.Height) / $scale -le 2 -and [Math]::Abs($largeLeftPanel.Height - $beforeLeftPanel.Height) / $scale -le 2) 'The large source view keeps both entire CAD inspectors at their original full height'
     Capture '1440-light-central-source-expanded.png'
     Invoke-Id 'ExpandResultsButton'
-    Wait-Until { (Is-Visible 'PlaybackButton') -and (Is-Visible 'ResultsTitle') } 'Returning from large source restores the preview and results'
+    Wait-Until { (Is-Visible 'FitCanvasButton') -and (Is-Visible 'ResultsTitle') } 'Returning from large source restores the preview and results'
     Check ((Find-Id 'ExportButton').Current.IsEnabled -and (Find-Id 'PlaybackButton').Current.IsEnabled) 'Result layout changes preserve valid output and playback'
     Invoke-Element (Find-Name '收起结果区')
     Wait-Until { -not (Is-Visible 'ResultsTitle') -and (Is-Visible 'ResultStrip') } 'Collapsing results leaves the result strip available'
 }
 function Check-MediumWorkbench([int]$WidthDip, [string]$Theme) {
-    Check (Is-Visible 'PlaybackButton') "$WidthDip DIP $Theme keeps the canvas visible"
+    Check (Is-Visible 'FitCanvasButton') "$WidthDip DIP $Theme keeps the canvas visible"
     Check (-not (Is-Visible 'CompactNavigation')) "$WidthDip DIP $Theme hides compact navigation"
     $visibleInspectors = @(@('ContourList', 'DiameterBox') | Where-Object { Is-Visible $_ })
     Check ($visibleInspectors.Count -eq 1) "$WidthDip DIP $Theme shows exactly one inspector beside the canvas"
     if (Is-Visible 'ContourList') { Invoke-Id 'ShowRightButton'; $expected = 'DiameterBox'; $hidden = 'ContourList' }
     else { Invoke-Id 'ShowLeftButton'; $expected = 'ContourList'; $hidden = 'DiameterBox' }
     Wait-Until { (Is-Visible $expected) -and -not (Is-Visible $hidden) } 'Medium inspector switches'
-    Check ((Is-Visible 'PlaybackButton') -and (Is-Visible $expected) -and -not (Is-Visible $hidden)) "$WidthDip DIP $Theme switches inspectors without hiding the canvas"
+    Check ((Is-Visible 'FitCanvasButton') -and (Is-Visible $expected) -and -not (Is-Visible $hidden)) "$WidthDip DIP $Theme switches inspectors without hiding the canvas"
 }
 function Check-NarrowWorkbench([int]$WidthDip, [string]$Theme) {
     Check (Is-Visible 'CompactNavigation') "$WidthDip DIP $Theme shows compact navigation"
     $buttons = @('PreviewPanelButton', 'ContoursPanelButton', 'ParametersPanelButton', 'ResultsPanelButton')
     foreach ($button in $buttons) { Check ($null -ne (Find-Id $button)) "$WidthDip DIP $Theme exposes $button" }
     foreach ($scenario in @(
-        @{ button = 'PreviewPanelButton'; probe = 'PlaybackButton' },
+        @{ button = 'PreviewPanelButton'; probe = 'FitCanvasButton' },
         @{ button = 'ContoursPanelButton'; probe = 'ContourList' },
         @{ button = 'ParametersPanelButton'; probe = 'DiameterBox' },
         @{ button = 'ResultsPanelButton'; probe = 'ResultsTitle' }
@@ -281,7 +283,7 @@ function Check-NarrowWorkbench([int]$WidthDip, [string]$Theme) {
         Wait-Until { Is-Visible $scenario.probe } "$($scenario.button) view appears"
         $selected = @($buttons | Where-Object { (Toggle-State $_) -eq [Windows.Automation.ToggleState]::On })
         Check ($selected.Count -eq 1 -and $selected[0] -eq $scenario.button) "$WidthDip DIP $Theme $($scenario.button) is the only selected compact view"
-        $otherProbes = @('PlaybackButton', 'ContourList', 'DiameterBox', 'ResultsTitle') | Where-Object { $_ -ne $scenario.probe }
+        $otherProbes = @('FitCanvasButton', 'ContourList', 'DiameterBox', 'ResultsTitle') | Where-Object { $_ -ne $scenario.probe }
         Check (@($otherProbes | Where-Object { Is-Visible $_ }).Count -eq 0) "$WidthDip DIP $Theme $($scenario.button) hides the other work views"
     }
     Invoke-Id 'PreviewPanelButton'

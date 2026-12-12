@@ -67,18 +67,27 @@ function Wait-Until([scriptblock]$Condition, [string]$Message, [int]$Seconds = 2
     $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
     while ([DateTime]::UtcNow -lt $deadline) {
         if ($script:ownedProcess -and $script:ownedProcess.HasExited) { throw "CAD2NC exited: $($script:ownedProcess.ExitCode)" }
-        if (& $Condition) { return }
+        try { if (& $Condition) { return } } catch [Windows.Automation.ElementNotAvailableException] { }
         Start-Sleep -Milliseconds 150
     }
     throw "Timed out: $Message"
 }
+function Find-Property($Root, $Property, [string]$Value) {
+    $condition = [Windows.Automation.PropertyCondition]::new($Property, $Value)
+    $found = $Root.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+    # WinUI can host the command overflow or dialog in a separate popup.
+    if ($null -eq $found -and $Root -eq $script:window) {
+        $owner = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $script:ownedProcess.Id)
+        $found = [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Descendants,
+            [Windows.Automation.AndCondition]::new($owner, $condition))
+    }
+    return $found
+}
 function Find-Name([string]$Name, $Root = $script:window) {
-    $Root.FindFirst([Windows.Automation.TreeScope]::Descendants,
-        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Name))
+    Find-Property $Root ([Windows.Automation.AutomationElement]::NameProperty) $Name
 }
 function Find-Id([string]$Id, $Root = $script:window) {
-    $Root.FindFirst([Windows.Automation.TreeScope]::Descendants,
-        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, $Id))
+    Find-Property $Root ([Windows.Automation.AutomationElement]::AutomationIdProperty) $Id
 }
 function Invoke-Element($Element) {
     if ($null -eq $Element) { throw 'Missing UI control' }
@@ -163,7 +172,11 @@ function Open-ThroughActivation([string]$Path) {
     Assert-Check ($secondary.ExitCode -eq 0) 'File activation redirects to the owned window'
 }
 function Wait-Imported([string]$Name) {
-    Wait-Until { $null -ne (Find-Name $Name) -and (Find-Id 'GenerateButton').Current.IsEnabled } "Import $Name" 30
+    Wait-Until {
+        $heading = Find-Id 'WorkbenchFileHeading'
+        $generate = Find-Id 'GenerateButton'
+        $null -ne $heading -and $heading.Current.Name -eq $Name -and $null -ne $generate -and $generate.Current.IsEnabled
+    } "Import $Name" 30
 }
 function Native-Picker {
     $condition = [Windows.Automation.AndCondition]::new(
@@ -176,11 +189,15 @@ function Native-Picker {
     }
 }
 function Fill-NativePicker([string]$Path) {
+    if (![IO.Path]::GetFullPath($Path).StartsWith($qa + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Picker target is outside the test directory.' }
     Wait-Until { $null -ne (Native-Picker) } 'Native file picker'
     $picker = Native-Picker
     $editCondition = [Windows.Automation.AndCondition]::new(
         [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, '1001'),
         [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ClassNameProperty, 'Edit'))
+    Wait-Until {
+        $null -ne $picker.FindFirst([Windows.Automation.TreeScope]::Descendants, $editCondition) -or $null -ne (Find-Id '1152' $picker)
+    } 'Filename edit is ready'
     $edit = $picker.FindFirst([Windows.Automation.TreeScope]::Descendants, $editCondition)
     if ($null -eq $edit) { $edit = Find-Id '1152' $picker }
     if ($null -eq $edit) { throw 'Native picker filename control is missing' }
@@ -195,11 +212,12 @@ function Fill-NativePicker([string]$Path) {
     else { throw 'Native filename control is not editable' }
     $script:pickerCapture++
     Capture ("native-picker-{0:00}.png" -f $script:pickerCapture) ([IntPtr]$picker.Current.NativeWindowHandle)
-    $save = Find-Id '1' $picker
-    if ($null -eq $save) { throw 'Native picker confirmation button is missing' }
-    # This message is directed to the owned dialog button, never the active desktop window.
-    if ($save.Current.ProcessId -ne $script:ownedProcess.Id) { throw 'Unexpected picker owner' }
-    [void][StorageQaNative]::PostMessage([IntPtr]$save.Current.NativeWindowHandle, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+    $confirm = [Windows.Automation.AndCondition]::new(
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, '1'),
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button))
+    $save = $picker.FindFirst([Windows.Automation.TreeScope]::Descendants, $confirm)
+    if ($null -eq $save -or !$save.Current.IsEnabled) { throw 'Native picker confirmation button is unavailable' }
+    Invoke-Element $save
     Wait-Until { $null -eq (Native-Picker) } 'Native picker closes'
 }
 function Cancel-NativePicker([string]$ReadyId = 'SaveButton') {
@@ -233,7 +251,7 @@ if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Executable not f
 New-Item -ItemType Directory -Path $settingsDirectory -Force | Out-Null
 # Model an existing v2 profile: legal non-default CAD widths, with no optional
 # ncReviewWidth property. The app must preserve the widths and supply the NC default.
-$data = [ordered]@{ schemaVersion = 1; lastConfig = @{ tool = @{}; machining = @{} }; lastView = @{ leftWidth = 280; rightWidth = 360 }; theme = 'Dark'; presets = @(); recentTasks = @(); taskDirectory = $taskDirectory; ncDirectory = $ncDirectory }
+$data = [ordered]@{ schemaVersion = 1; advancedMode = $true; lastConfig = @{ tool = @{}; machining = @{} }; lastView = @{ leftWidth = 280; rightWidth = 360 }; theme = 'Dark'; presets = @(); recentTasks = @(); taskDirectory = $taskDirectory; ncDirectory = $ncDirectory }
 $data | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $settingsPath -Encoding utf8
 $dxf = Join-Path $qa '中文 验收板.DXF'
 Copy-Item -LiteralPath (Join-Path $workspace 'tests/fixtures/smoke_mm.dxf') -Destination $dxf
@@ -280,13 +298,19 @@ try {
     $stale = Find-Id 'StalePlanBadge'
     Assert-Check ($null -eq $stale -or $stale.Current.IsOffscreen) 'A newly generated result is current'
     # Results presentation must not save the task or invalidate its output.
-    $ncTab = Find-Id 'NcCodeTab'
+    $ncTab = Find-Name 'NC 代码'
     if ($null -eq $ncTab -or $ncTab.Current.IsOffscreen) { Invoke-Element (Find-Id 'OpenResultsButton') }
-    (Find-Id 'NcCodeTab').GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    Wait-Until { $tab = Find-Name 'NC 代码'; $null -ne $tab -and !$tab.Current.IsOffscreen } 'Results drawer opens'
+    (Find-Name 'NC 代码').GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    Wait-Until { $null -ne (Find-Name '复制机床代码') } 'NC tab selected'
     Invoke-Element (Find-Id 'ExpandResultsButton')
-    Wait-Until { $button = Find-Id 'CopyNcButton'; $null -ne $button -and -not $button.Current.IsOffscreen } 'Source large view exposes valid code'
+    Wait-Until {
+        $button = Find-Name '复制机床代码'
+        $fit = Find-Id 'FitCanvasButton'
+        $null -ne $button -and !$button.Current.IsOffscreen -and ($null -eq $fit -or $fit.Current.IsOffscreen)
+    } 'Source large view exposes valid code'
     Invoke-Element (Find-Id 'ExpandResultsButton')
-    Wait-Until { $button = Find-Id 'PlaybackButton'; $null -ne $button -and -not $button.Current.IsOffscreen } 'Source large view returns to the preview'
+    Wait-Until { $button = Find-Id 'FitCanvasButton'; $null -ne $button -and !$button.Current.IsOffscreen } 'Source large view returns to the preview'
     Assert-Check ((Find-Id 'DocumentTitle').Current.Name -eq $savedTitle -and (Find-Id 'ExportButton').Current.IsEnabled -and (Find-Id 'PlaybackButton').Current.IsEnabled) 'Source presentation changes preserve saved state and output eligibility'
     Assert-Check ((Get-FileHash -LiteralPath $dxfTask -Algorithm SHA256).Hash -eq $savedTaskHash) 'Source presentation changes do not rewrite the saved task'
     Invoke-Element (Find-Id 'ExportButton')
