@@ -24,8 +24,8 @@ public sealed partial class SimpleDockView : UserControl
     public SimpleDockView()
     {
         InitializeComponent();
-        SimpleStepDownBox.NumberFormatter = ParameterNumberBoxHelper.CreateTenthsFormatter();
         _coreBoxes = [SimpleBoardThicknessBox, SimpleCuttingDepthBox, SimpleStepDownBox, SimpleDiameterBox];
+        ParameterNumberBoxHelper.Configure(_coreBoxes, () => CommitPendingInputs());
         ActualThemeChanged += (_, _) => UpdateAlertAccent();
     }
 

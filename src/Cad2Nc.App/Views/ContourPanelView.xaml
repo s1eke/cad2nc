@@ -59,15 +59,27 @@
                     QueryIcon="Find"
                     Text="{x:Bind ViewModel.ContourSearchText, Mode=TwoWay}" />
 
-                <ComboBox
-                    x:Name="LayerFilter"
-                    Grid.Row="2"
-                    MinHeight="30"
-                    CornerRadius="0"
-                    HorizontalAlignment="Stretch"
-                    PlaceholderText="全部图层"
-                    ItemsSource="{x:Bind ViewModel.AvailableLayers, Mode=OneWay}"
-                    SelectedItem="{x:Bind ViewModel.SelectedLayerFilter, Mode=TwoWay}" />
+                <StackPanel Grid.Row="2" Spacing="4">
+                    <ComboBox
+                        x:Name="LayerFilter"
+                        MinHeight="30"
+                        CornerRadius="0"
+                        HorizontalAlignment="Stretch"
+                        PlaceholderText="全部图层"
+                        ItemsSource="{x:Bind ViewModel.AvailableLayers, Mode=OneWay}"
+                        SelectedItem="{x:Bind ViewModel.SelectedLayerFilter, Mode=TwoWay}" />
+                    <Grid ColumnSpacing="4" Visibility="{x:Bind ViewModel.HasContourFilter, Mode=OneWay}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                            Text="{x:Bind ViewModel.ContourFilterText, Mode=OneWay}"
+                            ToolTipService.ToolTip="{x:Bind ViewModel.ContourFilterText, Mode=OneWay}" />
+                        <Button Grid.Column="1" Content="清除筛选" Style="{StaticResource CompactButtonStyle}"
+                            Command="{x:Bind ViewModel.ClearContourFiltersCommand}" />
+                    </Grid>
+                </StackPanel>
 
                 <Border
                     Grid.Row="3"

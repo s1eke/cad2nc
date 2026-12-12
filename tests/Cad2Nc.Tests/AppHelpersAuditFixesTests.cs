@@ -6,6 +6,10 @@ namespace Cad2Nc.Tests;
 
 public sealed class AppHelpersAuditFixesTests
 {
+    [Fact]
+    public void NegativeZeroFormatsAsUnsignedZero() =>
+        Assert.Equal("0", NumberInputNormalizer.FormatGridLabel(BitConverter.Int64BitsToDouble(long.MinValue)));
+
     [Theory]
     [InlineData("12.5", 12.5)]
     [InlineData(" -0.1 ", -0.1)]
@@ -50,7 +54,6 @@ public sealed class AppHelpersAuditFixesTests
 
     [Theory]
     [InlineData(0.0, "0")]
-    [InlineData(-0.0, "0")]
     [InlineData(-1e-16, "0")]
     [InlineData(-0.0001, "0")]
     [InlineData(12.3, "12.3")]

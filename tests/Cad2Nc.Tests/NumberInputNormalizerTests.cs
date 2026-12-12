@@ -17,6 +17,31 @@ public sealed class NumberInputNormalizerTests
         Assert.Equal(expected, NumberInputNormalizer.Normalize("LeaveSkin", input), precision: 10);
     }
 
+    [Theory]
+    [InlineData("zh-CN", "-0,1")]
+    [InlineData("en-US", "1,7")]
+    [InlineData("zh-CN", "17,5")]
+    [InlineData("fr-FR", "1,23,4")]
+    [InlineData("de-DE", "1.2.3,45")]
+    [InlineData("en-US", "12,34.50")]
+    [InlineData("en-US", "1,,200.5")]
+    [InlineData("en-US", "1,000")]
+    public void MalformedOrAmbiguousGroupingCannotChangeMagnitude(string locale, string input)
+    {
+        Assert.True(double.IsNaN(NumberInputNormalizer.ParseText(input, System.Globalization.CultureInfo.GetCultureInfo(locale))));
+    }
+
+    [Theory]
+    [InlineData("de-DE", "-0,1", -0.1)]
+    [InlineData("fr-FR", "-0.1", -0.1)]
+    [InlineData("zh-CN", "1,200.5", 1200.5)]
+    [InlineData("de-DE", "1.234,56", 1234.56)]
+    [InlineData("en-US", "-1,200,000.5", -1200000.5)]
+    public void LocalDecimalsAndCompleteGroupsRoundTrip(string locale, string input, double expected)
+    {
+        Assert.Equal(expected, NumberInputNormalizer.ParseText(input, System.Globalization.CultureInfo.GetCultureInfo(locale)));
+    }
+
     [Fact]
     public void InvalidAndOtherFieldsAreNotSilentlyChanged()
     {

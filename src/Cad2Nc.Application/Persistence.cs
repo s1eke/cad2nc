@@ -80,7 +80,7 @@ public static class TaskStorage
             if (!properties.TryGetValue("schemaVersion", out var schemaElement))
                 throw new InvalidDataException("任务缺少必填字段：schemaVersion");
             var version = StrictJsonReader.ReadInt32(schemaElement, "格式版本");
-            if (version != SchemaVersion) throw new InvalidDataException("不支持此任务版本，请使用匹配的 CAD2NC 版本");
+            if (version != SchemaVersion) throw new InvalidDataException($"任务格式为 v{version}，仅支持 v{SchemaVersion}。请用匹配的 CAD2NC 版本打开。");
             StrictJsonReader.ValidateKnownProperties(properties, V3TaskFields, "任务");
             StrictJsonReader.RequireProperties(properties, V3TaskFields, "任务");
 

@@ -198,8 +198,19 @@
                                     </Grid>
                                 </Button>
 
+                                <Grid ColumnSpacing="4" Visibility="{x:Bind ViewModel.HasContourFilter, Mode=OneWay}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                        Text="{x:Bind ViewModel.ContourFilterText, Mode=OneWay}"
+                                        ToolTipService.ToolTip="{x:Bind ViewModel.ContourFilterText, Mode=OneWay}" />
+                                    <Button Grid.Column="1" Content="清除筛选" Style="{StaticResource CompactButtonStyle}"
+                                        Command="{x:Bind ViewModel.ClearContourFiltersCommand}" />
+                                </Grid>
                                 <StackPanel
-                                    x:Name="SimpleContourPickerHost"
+                                    x:Name="SimpleContourPickerHost" AutomationProperties.Name="仅操作当前显示的轮廓"
                                     Visibility="{x:Bind ViewModel.ShowSimpleContourPicker, Mode=OneWay}"
                                     Spacing="6">
                                     <Grid ColumnSpacing="4">
@@ -209,7 +220,7 @@
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <Button
-                                            Content="全选"
+                                            Content="勾选当前"
                                             Command="{x:Bind ViewModel.IncludeVisibleContoursCommand}"
                                             HorizontalAlignment="Stretch"
                                             MinHeight="26"
@@ -218,7 +229,7 @@
                                             Style="{StaticResource CompactButtonStyle}" />
                                         <Button
                                             Grid.Column="1"
-                                            Content="仅零件"
+                                            Content="当前仅零件"
                                             Command="{x:Bind ViewModel.IncludeVisiblePartsOnlyCommand}"
                                             HorizontalAlignment="Stretch"
                                             MinHeight="26"
@@ -227,7 +238,7 @@
                                             Style="{StaticResource CompactButtonStyle}" />
                                         <Button
                                             Grid.Column="2"
-                                            Content="全不选"
+                                            Content="取消当前"
                                             Command="{x:Bind ViewModel.ExcludeVisibleContoursCommand}"
                                             HorizontalAlignment="Stretch"
                                             MinHeight="26"
@@ -394,7 +405,7 @@
                                     <NumberBox
                                         x:Name="SimpleCuttingDepthBox"
                                         Grid.Row="0" Grid.Column="1"
-                                        Header="切割深度 (mm)"
+                                        Header="{x:Bind ViewModel.DepthFieldLabel, Mode=OneWay}"
                                         Tag="CuttingDepth"
                                         IsEnabled="{x:Bind ViewModel.AreParametersEnabled, Mode=OneWay}"
                                         Style="{StaticResource EfSimpleQuickNumberBoxStyle}"

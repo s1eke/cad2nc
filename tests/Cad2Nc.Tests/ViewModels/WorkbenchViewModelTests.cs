@@ -45,6 +45,57 @@ public sealed class WorkbenchViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task AmbiguousDraftStopsGeneratedOutputAndSurvivesModeSwitch()
+    {
+        var (vm, session, _) = CreateVm();
+        using var disposeSession = session;
+        using var disposeVm = vm;
+        await session.LoadCadAsync(PathFor("panel.dxf"));
+        await session.GenerateAsync();
+        Assert.True(session.CanExport);
+        var previous = session.Config;
+        Assert.False(vm.TryCommitParameterText("CuttingDepth", "-0,1", CultureInfo.GetCultureInfo("zh-CN")));
+        vm.ToggleModeCommand.Execute(null);
+        Assert.Equal(previous, session.Config);
+        Assert.Equal("-0,1", vm.FormatParameterText("CuttingDepth"));
+        Assert.False(session.CanExport || session.CanPlay || session.CanCopy || session.CanGenerate);
+        Assert.True(vm.TryCommitParameterText("CuttingDepth", "-0.1", CultureInfo.GetCultureInfo("zh-CN")));
+        Assert.False(vm.HasPendingDraft("CuttingDepth"));
+        Assert.True(session.CanGenerate);
+        Assert.False(session.CanExport);
+    }
+
+    [Fact]
+    public async Task FilterIsVisibleAcrossModesAndPartsOnlyIsOneUndoStep()
+    {
+        var (vm, session, _) = CreateVm();
+        using var disposeSession = session;
+        using var disposeVm = vm;
+        await session.LoadCadAsync(PathFor("panel.dxf"));
+        vm.SetAdvancedModeCommand.Execute(true);
+        vm.ContourSearchText = "P1";
+        vm.SetAdvancedModeCommand.Execute(false);
+        Assert.True(vm.HasContourFilter);
+        Assert.Contains("P1", vm.ContourFilterText);
+        Assert.Single(vm.FilteredContours);
+        vm.ExcludeVisibleContoursCommand.Execute(null);
+        Assert.True(session.Contours.Single(c => c.Id == "P2").IsIncluded);
+        vm.ClearContourFiltersCommand.Execute(null);
+        Assert.False(vm.HasContourFilter);
+        Assert.Equal(3, vm.FilteredContours.Count);
+        session.SetIncluded(["SHEET"], true);
+        var revision = session.Revision;
+        var initial = session.Contours.Select(c => c.IsIncluded).ToArray();
+        vm.IncludeVisiblePartsOnlyCommand.Execute(null);
+        Assert.Equal(revision + 1, session.Revision);
+        Assert.Equal([false, true, true], session.Contours.Select(c => c.IsIncluded));
+        vm.IncludeVisiblePartsOnlyCommand.Execute(null);
+        Assert.Equal(revision + 1, session.Revision);
+        session.Undo();
+        Assert.Equal(initial, session.Contours.Select(c => c.IsIncluded));
+    }
+
+    [Fact]
     public async Task SimpleAndAdvancedModesShareSingleParameterTruthAndLocaleFallback()
     {
         var (vm, session, _) = CreateVm();

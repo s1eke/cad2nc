@@ -218,6 +218,17 @@ public sealed partial class WorkbenchViewModel
     public string ContourListCountText => returnedFromToolpathOrder
         ? "刀路待更新 │ 已返回全部轮廓"
         : $"显示 {FilteredContours.Count} / {TotalContourCount} │ 勾选参与加工";
+    public string DepthFieldLabel => Config.Machining.ZReference == ZReference.WorkpieceBottom
+        ? "最终 Z · 板底零点 (mm)" : "最终 Z · 板面零点 (mm)";
+    public bool HasContourFilter => ShowToolpathOrder || !string.IsNullOrWhiteSpace(ContourSearchText)
+        || (!string.IsNullOrEmpty(SelectedLayerFilter) && SelectedLayerFilter != AllLayersLabel);
+    public string ContourScopeText => $"当前 {FilteredContours.Count} 项  ·  全图加工 {IncludedContourCount} / {TotalContourCount}";
+    public string ContourFilterText => string.Join(" · ", new[]
+    {
+        ShowToolpathOrder ? "加工顺序" : null,
+        SelectedLayerFilter != AllLayersLabel ? SelectedLayerFilter : null,
+        string.IsNullOrWhiteSpace(ContourSearchText) ? null : $"搜索 {ContourSearchText.Trim()}"
+    }.Where(value => !string.IsNullOrEmpty(value)));
     public string IncludeVisibleLabel => $"加工当前显示的 {FilteredContours.Count} 个轮廓";
     public string ExcludeVisibleLabel => $"不加工当前显示的 {FilteredContours.Count} 个轮廓";
     public string OutsideSelectedLabel => $"选中 {SelectedContourCount} 项设为外侧零件";
@@ -307,7 +318,7 @@ public sealed partial class WorkbenchViewModel
     // Simple Mode dock projections
     public string SimpleFileHeading => HasDocument ? FileName : "等待打开图纸";
     public string SimpleContourSummary => HasDocument
-        ? $"加工 {IncludedContourCount} / {TotalContourCount} 轮廓 │ 点击画布轮廓可直接编辑"
+        ? ContourScopeText
         : "打开 DWG / DXF 后自动识别加工轮廓";
     public bool ShowSimpleContourToggle => HasDocument && TotalContourCount > 0;
     public bool ShowSimpleContourPicker => ShowSimpleContourToggle && IsSimpleContoursExpanded;
@@ -539,6 +550,7 @@ public sealed partial class WorkbenchViewModel
         foreach (var name in new[]
         {
             nameof(SelectedContourCount), nameof(ContourSelectionSummaryText), nameof(ContourListCountText),
+            nameof(ContourScopeText), nameof(HasContourFilter), nameof(ContourFilterText), nameof(SimpleContourSummary),
             nameof(IncludeVisibleLabel), nameof(ExcludeVisibleLabel), nameof(OutsideSelectedLabel), nameof(InsideSelectedLabel),
             nameof(SelectedContourHeadingText), nameof(AreSelectedOutside), nameof(AreSelectedInside),
             nameof(ShowSelectedSideDiagram), nameof(SelectedSideDiagramSide), nameof(SelectedSideSummaryText),
@@ -582,7 +594,7 @@ public sealed partial class WorkbenchViewModel
             nameof(PlungeFeedHeader), nameof(MultiBoardModeText), nameof(DepthSummaryText),
             nameof(SafeDepthLabelText), nameof(SurfaceDepthLabelText), nameof(TargetDepthLabelText),
             nameof(IsAllContoursMode), nameof(CanShowToolpathOrder), nameof(ToolpathOrderTooltip),
-            nameof(SimpleFileHeading), nameof(SimpleContourSummary), nameof(ShowSimpleContourToggle),
+            nameof(SimpleFileHeading), nameof(DepthFieldLabel), nameof(ShowSimpleContourToggle),
             nameof(ShowSimpleContourPicker), nameof(SimpleContourToggleArrow), nameof(SimpleParamDigest),
             nameof(SimpleResultStatusText), nameof(SimpleHeroActionLabel), nameof(SimpleHeroActionEnabled),
             nameof(ShowSimpleRegenerate), nameof(SimplePreviewNcLabel),

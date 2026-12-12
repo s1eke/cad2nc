@@ -267,6 +267,13 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         Batch(ids, row => row.IsIncluded = included);
     }
 
+    public void IncludePartsOnly(IEnumerable<string> ids)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        ArgumentNullException.ThrowIfNull(ids);
+        Batch(ids, row => row.IsIncluded = !row.IsOuterCandidate);
+    }
+
     public void SetCutSide(IEnumerable<string> ids, CutSide side)
     {
         ObjectDisposedException.ThrowIf(disposed, this);

@@ -12,18 +12,33 @@ namespace Cad2Nc.App.Services;
 /// </summary>
 internal static class ParameterNumberBoxHelper
 {
-    public static DecimalFormatter CreateTenthsFormatter() => new()
+    // NumberBox may validate before LostFocus. Its parser must enforce the same
+    // grammar as paste, keyboard commands and explicit commits.
+    private sealed class ParameterFormatter(bool tenths) : INumberFormatter2, INumberParser
     {
-        IntegerDigits = 1,
-        FractionDigits = 1,
-        IsGrouped = false,
-        IsDecimalPointAlwaysDisplayed = true,
-        NumberRounder = new IncrementNumberRounder
+        public string FormatDouble(double value) => value.ToString(tenths ? "0.0" : "G", System.Globalization.CultureInfo.CurrentCulture);
+        public string FormatInt(long value) => value.ToString(System.Globalization.CultureInfo.CurrentCulture);
+        public string FormatUInt(ulong value) => value.ToString(System.Globalization.CultureInfo.CurrentCulture);
+        public double? ParseDouble(string text)
         {
-            Increment = 0.1,
-            RoundingAlgorithm = RoundingAlgorithm.RoundHalfAwayFromZero
+            var number = NumberInputNormalizer.ParseText(text);
+            return double.IsFinite(number) ? number : null;
         }
-    };
+        public long? ParseInt(string text) => long.TryParse(text, out var n) ? n : null;
+        public ulong? ParseUInt(string text) => ulong.TryParse(text, out var n) ? n : null;
+    }
+
+    public static void Configure(IEnumerable<NumberBox> boxes, Action commit)
+    {
+        foreach (var box in boxes)
+        {
+            box.NumberFormatter = new ParameterFormatter(box.Tag is "LeaveSkin");
+            box.PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key == Windows.System.VirtualKey.Enter) commit();
+            };
+        }
+    }
 
     public static void SyncFromViewModel(NumberBox box, WorkbenchViewModel vm, ref bool syncing)
     {
@@ -32,7 +47,12 @@ internal static class ParameterNumberBoxHelper
         var error = vm.GetFieldError(field);
         box.Description = error;
         ToolTipService.SetToolTip(box, error);
-        if (!vm.HasPendingDraft(field) && !box.Value.Equals(target))
+        if (vm.HasPendingDraft(field))
+        {
+            var draft = vm.FormatParameterText(field);
+            if (box.FocusState == FocusState.Unfocused && box.Text != draft) box.Text = draft;
+        }
+        else if (!box.Value.Equals(target))
         {
             var prev = syncing;
             syncing = true;

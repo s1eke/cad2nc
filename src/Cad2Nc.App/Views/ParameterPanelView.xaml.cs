@@ -18,7 +18,6 @@ public sealed partial class ParameterPanelView : UserControl
     public ParameterPanelView()
     {
         InitializeComponent();
-        StepDownBox.NumberFormatter = ParameterNumberBoxHelper.CreateTenthsFormatter();
         _boxes = new Dictionary<string, NumberBox>(StringComparer.Ordinal)
         {
             ["ToolNumber"] = ToolNumberBox, ["LengthOffset"] = LengthOffsetBox, ["Diameter"] = DiameterBox,
@@ -28,6 +27,7 @@ public sealed partial class ParameterPanelView : UserControl
             ["RampFeed"] = RampFeedBox, ["ParkX"] = ParkXBox, ["ParkY"] = ParkYBox, ["ParkZ"] = ParkZBox,
             ["ManualOriginX"] = ManualOriginXBox, ["ManualOriginY"] = ManualOriginYBox
         };
+        ParameterNumberBoxHelper.Configure(_boxes.Values, () => CommitPendingInputs());
     }
 
     public WorkbenchViewModel? ViewModel => _viewModel;

@@ -25,13 +25,35 @@ public static class NumberInputNormalizer
             double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out var invariant) &&
             double.IsFinite(invariant))
             return invariant;
-        if (double.TryParse(trimmed, NumberStyles.Float | NumberStyles.AllowThousands, culture, out var grouped) && double.IsFinite(grouped))
-            return grouped;
-        if (!ReferenceEquals(culture, CultureInfo.InvariantCulture) &&
-            double.TryParse(trimmed, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out var invariantGrouped) &&
-            double.IsFinite(invariantGrouped))
-            return invariantGrouped;
-        return double.NaN;
+        // AllowThousands itself accepts arbitrary groups (e.g. "-0,1" becomes -1).
+        // A grouped input must be unambiguous and every group must have the local width.
+        return TryGrouped(trimmed, culture.NumberFormat, out var value)
+            || TryGrouped(trimmed, NumberFormatInfo.InvariantInfo, out value) ? value : double.NaN;
+    }
+
+    private static bool TryGrouped(string text, NumberFormatInfo format, out double value)
+    {
+        value = double.NaN;
+        var separator = format.NumberGroupSeparator;
+        var point = text.IndexOf(format.NumberDecimalSeparator, StringComparison.Ordinal);
+        if (point <= 0 || separator.Length == 0 || format.NumberGroupSizes.Length == 0) return false;
+        var integer = text[..point];
+        if (integer.StartsWith(format.NegativeSign, StringComparison.Ordinal))
+            integer = integer[format.NegativeSign.Length..];
+        else if (integer.StartsWith(format.PositiveSign, StringComparison.Ordinal))
+            integer = integer[format.PositiveSign.Length..];
+        var groups = integer.Split(separator, StringSplitOptions.None);
+        if (groups.Length < 2) return false;
+        var sizes = format.NumberGroupSizes;
+        for (int i = groups.Length - 1, index = 0; i >= 0; i--, index++)
+        {
+            var group = groups[i];
+            var size = sizes[Math.Min(index, sizes.Length - 1)];
+            if (group.Length == 0 || !group.All(char.IsAsciiDigit)) return false;
+            if (i == 0 ? size > 0 && group.Length > size : group.Length != size) return false;
+        }
+        return double.TryParse(text, NumberStyles.Float | NumberStyles.AllowThousands, format, out value)
+            && double.IsFinite(value);
     }
 
     public static int CountCodeLines(string? code)

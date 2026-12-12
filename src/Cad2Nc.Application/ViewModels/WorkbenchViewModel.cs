@@ -428,7 +428,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
             if (field is "ManualOriginX" or "ManualOriginY")
                 Session.UpdateManualOriginCoordinate(field, double.NaN);
             else
-                Session.SetInputError(field, "请输入有效数字", double.NaN);
+                Session.SetInputError(field, "请核对小数点和分组，例如 17.5", double.NaN);
             return false;
         }
 
@@ -674,10 +674,15 @@ public sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
         Session.SetIncluded(FilteredContours.Select(c => c.Id).ToArray(), false);
 
     [RelayCommand(CanExecute = nameof(CanModifyVisibleContours))]
-    private void IncludeVisiblePartsOnly()
+    private void IncludeVisiblePartsOnly() =>
+        Session.IncludePartsOnly(FilteredContours.Select(c => c.Id));
+
+    [RelayCommand]
+    private void ClearContourFilters()
     {
-        Session.SetIncluded(FilteredContours.Where(c => c.IsOuterCandidate).Select(c => c.Id).ToArray(), false);
-        Session.SetIncluded(FilteredContours.Where(c => !c.IsOuterCandidate).Select(c => c.Id).ToArray(), true);
+        ContourSearchText = "";
+        SelectedLayerFilter = AllLayersLabel;
+        ShowToolpathOrder = false;
     }
 
     [RelayCommand(CanExecute = nameof(CanModifySelectedContours))]

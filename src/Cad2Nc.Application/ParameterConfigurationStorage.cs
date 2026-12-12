@@ -28,7 +28,7 @@ public static class ParameterConfigurationStorage
             if (versions.Length != 1) throw new InvalidDataException("配置缺少或重复格式版本。");
             var version = StrictJsonReader.ReadInt32(versions[0].Value, "格式版本", trailingPeriod: true);
             if (version != SchemaVersion)
-                throw new InvalidDataException("不支持此参数配置版本，请使用匹配的 CAD2NC 版本。");
+                throw new InvalidDataException($"参数配置格式为 v{version}，仅支持 v{SchemaVersion}。请用匹配的 CAD2NC 版本打开。");
             var root = StrictJsonReader.ReadObject(json.RootElement, "配置", PortableFileFields, trailingPeriod: true);
             var name = ValidateName(StrictJsonReader.ReadText(root["name"], "配置名称", trailingPeriod: true));
             var config = ReadCurrentConfigParts(root);
