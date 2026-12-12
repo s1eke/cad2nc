@@ -103,7 +103,6 @@ public sealed partial class TitleBarView : UserControl
             PrintLabelButton.Visibility = advancedEditingVis;
         CancelButton.Visibility = workbench && vm.IsBusy ? Visibility.Visible : Visibility.Collapsed;
         GenerateButton.IsEnabled = vm.GenerateCommand.CanExecute(null);
-        OpenResultsButton.Visibility = vm.HasDocument || vm.IsNcDocument ? Visibility.Visible : Visibility.Collapsed;
 
         // Primary CTA style switches between Generate and Export according to WorkbenchUiState.
         var resources = Microsoft.UI.Xaml.Application.Current.Resources;

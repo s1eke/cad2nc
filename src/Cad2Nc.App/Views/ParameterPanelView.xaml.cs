@@ -27,7 +27,11 @@ public sealed partial class ParameterPanelView : UserControl
             ["RampFeed"] = RampFeedBox, ["ParkX"] = ParkXBox, ["ParkY"] = ParkYBox, ["ParkZ"] = ParkZBox,
             ["ManualOriginX"] = ManualOriginXBox, ["ManualOriginY"] = ManualOriginYBox
         };
-        ParameterNumberBoxHelper.Configure(_boxes.Values, () => CommitPendingInputs());
+        ParameterNumberBoxHelper.Configure(_boxes.Values, box =>
+        {
+            if (_viewModel is not null)
+                ParameterNumberBoxHelper.CommitFromText(box, _viewModel, ref _syncing);
+        });
     }
 
     public WorkbenchViewModel? ViewModel => _viewModel;
@@ -52,7 +56,7 @@ public sealed partial class ParameterPanelView : UserControl
 
         foreach (var box in _boxes.Values)
         {
-            if (box.FocusState == FocusState.Unfocused) continue;
+            if (!ParameterNumberBoxHelper.IsEditing(box)) continue;
             if (clickedOutsideSource is not null && IsDescendantOf(clickedOutsideSource, box)) continue;
             ParameterNumberBoxHelper.CommitFromText(box, _viewModel, ref _syncing);
         }
@@ -131,16 +135,6 @@ public sealed partial class ParameterPanelView : UserControl
     {
         if (_viewModel is null || _syncing) return;
         ParameterNumberBoxHelper.CommitNumberChanged(sender, args.NewValue, _viewModel, ref _syncing);
-    }
-
-    private void Parameter_LostFocus(object sender, RoutedEventArgs e)
-    {
-        if (_viewModel is null || _syncing || sender is not NumberBox box) return;
-        DispatcherQueue.TryEnqueue(() =>
-        {
-            if (_viewModel is not null && box.FocusState == FocusState.Unfocused)
-                ParameterNumberBoxHelper.CommitFromText(box, _viewModel, ref _syncing);
-        });
     }
 
     private void ToolType_LostFocus(object sender, RoutedEventArgs e) => CommitToolType();

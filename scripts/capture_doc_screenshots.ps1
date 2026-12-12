@@ -11,7 +11,8 @@ Run with PowerShell 5.1 or PowerShell 7:
 [CmdletBinding()]
 param(
     [string]$Executable = 'dist/CAD2NC/CAD2NC.exe',
-    [string]$OutputDirectory = 'docs/images'
+    [string]$OutputDirectory = 'docs/images',
+    [switch]$CheckWorkbench
 )
 
 Set-StrictMode -Version Latest
@@ -20,6 +21,7 @@ $workspace = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $exe = if ([IO.Path]::IsPathRooted($Executable)) { [IO.Path]::GetFullPath($Executable) } else { [IO.Path]::GetFullPath((Join-Path $workspace $Executable)) }
 $outDir = if ([IO.Path]::IsPathRooted($OutputDirectory)) { [IO.Path]::GetFullPath($OutputDirectory) } else { [IO.Path]::GetFullPath((Join-Path $workspace $OutputDirectory)) }
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Executable not found: $exe. Build the app first." }
+if (Get-Process -Name CAD2NC -ErrorAction SilentlyContinue) { throw 'Close the existing CAD2NC session before running this isolated UI check.' }
 New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 
 $qaRoot = Join-Path $workspace ('build\doc-screenshots-' + [Guid]::NewGuid().ToString('N'))
@@ -73,11 +75,8 @@ public static class Cad2NcDocShotNative2 {
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd, out RECT rect);
     [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hwnd, int x, int y, int width, int height, bool repaint);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int nCmdShow);
-    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
-    [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
-    [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
 
     public static IntPtr FindWinUiMainWindow(uint targetPid) {
         IntPtr found = IntPtr.Zero;
@@ -108,7 +107,7 @@ function Write-CleanSettings([string]$Dir, [string]$Theme, [bool]$AdvancedMode, 
         theme = $Theme
         advancedMode = $AdvancedMode
         taskDirectory = 'C:\CAD2NC\任务'
-        ncDirectory = 'C:\CAD2NC\NC'
+        ncDirectory = if ($CheckWorkbench) { $qaRoot } else { 'C:\CAD2NC\NC' }
         ncReviewWidth = 480
         lastView = @{
             leftWidth = 250
@@ -125,6 +124,7 @@ function Write-CleanSettings([string]$Dir, [string]$Theme, [bool]$AdvancedMode, 
 function Start-App([string]$ProfileDir, [string]$FileArg) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo $exe
     $psi.UseShellExecute = $false
+    $psi.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
     $psi.WorkingDirectory = Split-Path -Parent $exe
     $psi.EnvironmentVariables['CAD2NC_SETTINGS_DIRECTORY'] = $ProfileDir
     if ($FileArg) { $psi.Arguments = "`"$FileArg`"" }
@@ -139,6 +139,7 @@ function Start-App([string]$ProfileDir, [string]$FileArg) {
         }
         Start-Sleep -Milliseconds 150
     }
+    if (-not $proc.HasExited) { Stop-Safely @{ Process = $proc } }
     throw 'Timed out waiting for CAD2NC WinUIDesktopWin32WindowClass window.'
 }
 
@@ -180,9 +181,7 @@ function Invoke-Id($Win, $Session, [string]$Id, [int]$Seconds = 25) {
 
 function Resize-Window($Session, [int]$WidthDip, [int]$HeightDip) {
     $h = $Session.Handle
-    [void][Cad2NcDocShotNative2]::ShowWindow($h, 9)
-    [void][Cad2NcDocShotNative2]::BringWindowToTop($h)
-    [void][Cad2NcDocShotNative2]::SetForegroundWindow($h)
+    [void][Cad2NcDocShotNative2]::ShowWindow($h, 4)
     $dpi = [Cad2NcDocShotNative2]::GetDpiForWindow($h)
     $scale = if ($dpi -gt 0) { $dpi / 96.0 } else { 1.0 }
     $r = New-Object Cad2NcDocShotNative2+RECT
@@ -217,24 +216,10 @@ function Save-Shot($Session, [string]$FileName) {
     $bmp = New-Object System.Drawing.Bitmap($w, $hPx)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     try {
-        # Prefer PrintWindow(PW_RENDERFULLCONTENT=2) so overlapping windows never pollute the screenshot
+        # Capture our own window exclusively. Never fall back to copying the desktop.
         $dc = $g.GetHdc()
         try { $ok = [Cad2NcDocShotNative2]::PrintWindow($h, $dc, 2) } finally { $g.ReleaseHdc($dc) }
         $captured = $ok -and (Test-NonBlackBitmap $bmp)
-        if (-not $captured) {
-            [void][Cad2NcDocShotNative2]::SetForegroundWindow($h)
-            Start-Sleep -Milliseconds 250
-            $dwmRect = New-Object Cad2NcDocShotNative2+RECT
-            $hr = [Cad2NcDocShotNative2]::DwmGetWindowAttribute($h, 9, [ref]$dwmRect, [Runtime.InteropServices.Marshal]::SizeOf($dwmRect))
-            if ($hr -eq 0) {
-                $r = $dwmRect; $w = $r.Right - $r.Left; $hPx = $r.Bottom - $r.Top
-                $g.Dispose(); $bmp.Dispose()
-                $bmp = New-Object System.Drawing.Bitmap($w, $hPx)
-                $g = [System.Drawing.Graphics]::FromImage($bmp)
-            }
-            $g.CopyFromScreen($r.Left, $r.Top, 0, 0, (New-Object System.Drawing.Size($w, $hPx)))
-            $captured = Test-NonBlackBitmap $bmp
-        }
         if (-not $captured) {
             throw "Captured frame for $FileName was blank/black."
         }
@@ -274,6 +259,12 @@ function Stop-Safely($Session) {
 }
 
 try {
+    if ($CheckWorkbench) {
+        . (Join-Path $PSScriptRoot 'workbench_checks.ps1')
+        Invoke-WorkbenchChecks
+        return
+    }
+
     # 1. Light Theme: Simple Mode, Compact Mode, Advanced Mode, Settings
     $p1 = Join-Path $qaRoot 'profile-light'
     Write-CleanSettings $p1 'Light' $false 0.25
@@ -339,7 +330,8 @@ try {
     # 3. Read-Only NC Side-by-Side Reader
     $p3 = Join-Path $qaRoot 'profile-nc'
     Write-CleanSettings $p3 'Light' $true 0.25
-    $s = Start-App $p3 (Join-Path $workspace 'examples\lnc_sheet_mm-2.9.0.nc')
+    $version = ([xml](Get-Content -Raw -LiteralPath (Join-Path $workspace 'Directory.Build.props'))).Project.PropertyGroup.Version
+    $s = Start-App $p3 (Join-Path $workspace "examples\lnc_sheet_mm-$version.nc")
     try {
         $win = Get-UiRoot $s
         Resize-Window $s 1440 900
@@ -350,10 +342,15 @@ try {
             Activate-Element $backPreview
             Start-Sleep -Milliseconds 900
         }
+        Invoke-Id $win $s 'FitCuttingButton'
         Save-Shot $s 'nc-reader.png'
     } finally { Stop-Safely $s }
 
-    Write-Host 'All 2.9.0 documentation screenshots updated successfully!'
+    Write-Host 'All documentation screenshots updated successfully!'
 } finally {
-    Remove-Item -LiteralPath $qaRoot -Recurse -Force -ErrorAction SilentlyContinue
+    $resolvedRoot = [IO.Path]::GetFullPath($qaRoot)
+    if ([IO.Path]::GetDirectoryName($resolvedRoot) -eq (Join-Path $workspace 'build') -and
+        [IO.Path]::GetFileName($resolvedRoot) -match '^doc-screenshots-[a-f0-9]{32}$') {
+        Remove-Item -LiteralPath $resolvedRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }

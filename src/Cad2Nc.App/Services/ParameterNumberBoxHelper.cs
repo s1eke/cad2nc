@@ -2,6 +2,7 @@ using Cad2Nc.Application;
 using Cad2Nc.Application.ViewModels;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Windows.Globalization.NumberFormatting;
 
 namespace Cad2Nc.App.Services;
@@ -28,17 +29,38 @@ internal static class ParameterNumberBoxHelper
         public ulong? ParseUInt(string text) => ulong.TryParse(text, out var n) ? n : null;
     }
 
-    public static void Configure(IEnumerable<NumberBox> boxes, Action commit)
+    public static void Configure(IEnumerable<NumberBox> boxes, Action<NumberBox> commit)
     {
         foreach (var box in boxes)
         {
             box.NumberFormatter = new ParameterFormatter(box.Tag is "LeaveSkin");
+            box.LosingFocus += (_, e) =>
+            {
+                // Capture uncommitted text before NumberBox validates or restores its last value.
+                for (var next = e.NewFocusedElement as DependencyObject; next is not null; next = VisualTreeHelper.GetParent(next))
+                    if (ReferenceEquals(next, box)) return;
+                commit(box);
+            };
             box.PreviewKeyDown += (_, e) =>
             {
-                if (e.Key == Windows.System.VirtualKey.Enter) commit();
+                if (e.Key == Windows.System.VirtualKey.Enter) commit(box);
             };
         }
     }
+
+    // NumberBox.Text can retain the last committed value when validation is disabled.
+    // Read the visible template editor before a shortcut, pointer click, or focus change.
+    private static TextBox? FindEditor(DependencyObject root)
+    {
+        if (root is TextBox text) return text;
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+            if (FindEditor(VisualTreeHelper.GetChild(root, i)) is { } editor) return editor;
+        return null;
+    }
+
+    public static bool IsEditing(NumberBox box) =>
+        box.FocusState != FocusState.Unfocused || FindEditor(box) is { FocusState: not FocusState.Unfocused };
 
     public static void SyncFromViewModel(NumberBox box, WorkbenchViewModel vm, ref bool syncing)
     {
@@ -50,7 +72,8 @@ internal static class ParameterNumberBoxHelper
         if (vm.HasPendingDraft(field))
         {
             var draft = vm.FormatParameterText(field);
-            if (box.FocusState == FocusState.Unfocused && box.Text != draft) box.Text = draft;
+            if (!IsEditing(box) && (FindEditor(box)?.Text ?? box.Text) != draft)
+                box.Text = draft;
         }
         else if (!box.Value.Equals(target))
         {
@@ -78,7 +101,7 @@ internal static class ParameterNumberBoxHelper
     public static void CommitFromText(NumberBox box, WorkbenchViewModel vm, ref bool syncing)
     {
         if (syncing || box.Tag is not string field || !box.IsEnabled) return;
-        if (vm.TryCommitParameterText(field, box.Text))
+        if (vm.TryCommitParameterText(field, FindEditor(box)?.Text ?? box.Text))
         {
             var normalized = vm.GetParameterNumber(field);
             if (!box.Value.Equals(normalized) && double.IsFinite(normalized))

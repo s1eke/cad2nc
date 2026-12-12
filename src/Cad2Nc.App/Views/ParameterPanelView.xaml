@@ -100,7 +100,6 @@
                                     IsEnabled="{x:Bind ViewModel.AreParametersEnabled, Mode=OneWay}"
                                     Style="{StaticResource ParameterBox}"
                                     ValueChanged="Parameter_Changed"
-                                    LostFocus="Parameter_LostFocus"
                                     SmallChange="0.1"
                                     Minimum="0" />
                                 <TextBlock Grid.Column="1" Text="mm" Style="{StaticResource EfMicroMetaStyle}" VerticalAlignment="Bottom" Margin="0,0,0,15" />
@@ -140,7 +139,6 @@
                                         Tag="BoardThickness"
                                         Style="{StaticResource ParameterBox}"
                                         ValueChanged="Parameter_Changed"
-                                        LostFocus="Parameter_LostFocus"
                                         SmallChange="1" />
                                     <ComboBox
                                         x:Name="ZReferenceBox"
@@ -216,7 +214,6 @@
                                         Tag="ManualOriginX"
                                         Style="{StaticResource ParameterBox}"
                                         ValueChanged="Parameter_Changed"
-                                        LostFocus="Parameter_LostFocus"
                                         SmallChange="1" />
                                     <NumberBox
                                         x:Name="ManualOriginYBox"
@@ -225,7 +222,6 @@
                                         Tag="ManualOriginY"
                                         Style="{StaticResource ParameterBox}"
                                         ValueChanged="Parameter_Changed"
-                                        LostFocus="Parameter_LostFocus"
                                         SmallChange="1" />
                                 </Grid>
                                 <TextBlock
@@ -254,7 +250,6 @@
                                         Tag="ToolNumber"
                                         Style="{StaticResource ParameterBox}"
                                         ValueChanged="Parameter_Changed"
-                                        LostFocus="Parameter_LostFocus"
                                         SmallChange="1" />
                                     <NumberBox
                                         x:Name="LengthOffsetBox"
@@ -263,7 +258,6 @@
                                         Tag="LengthOffset"
                                         Style="{StaticResource ParameterBox}"
                                         ValueChanged="Parameter_Changed"
-                                        LostFocus="Parameter_LostFocus"
                                         SmallChange="1" />
                                 </Grid>
                                 <CheckBox
@@ -288,7 +282,6 @@
                                             Tag="Diameter"
                                             Style="{StaticResource ParameterBox}"
                                             ValueChanged="Parameter_Changed"
-                                            LostFocus="Parameter_LostFocus"
                                             SmallChange="0.1" />
                                         <TextBlock Grid.Column="1" Text="mm" Style="{StaticResource EfMicroMetaStyle}" VerticalAlignment="Bottom" Margin="0,0,0,15" />
                                     </Grid>
@@ -329,7 +322,6 @@
                                             Tag="SpindleSpeed"
                                             Style="{StaticResource ParameterBox}"
                                             ValueChanged="Parameter_Changed"
-                                            LostFocus="Parameter_LostFocus"
                                             SmallChange="1000" />
                                         <TextBlock Grid.Column="1" Text="rpm" Style="{StaticResource EfMicroMetaStyle}" VerticalAlignment="Bottom" Margin="0,0,0,15" />
                                     </Grid>
@@ -344,7 +336,6 @@
                                             Tag="CuttingFeed"
                                             Style="{StaticResource ParameterBox}"
                                             ValueChanged="Parameter_Changed"
-                                            LostFocus="Parameter_LostFocus"
                                             SmallChange="100" />
                                         <TextBlock Grid.Column="1" Text="mm/min" Style="{StaticResource EfMicroMetaStyle}" VerticalAlignment="Bottom" Margin="0,0,0,15" />
                                     </Grid>
@@ -360,7 +351,6 @@
                                         Tag="PlungeFeed"
                                         Style="{StaticResource ParameterBox}"
                                         ValueChanged="Parameter_Changed"
-                                        LostFocus="Parameter_LostFocus"
                                         SmallChange="100" />
                                     <TextBlock Grid.Column="1" Text="mm/min" Style="{StaticResource EfMicroMetaStyle}" VerticalAlignment="Bottom" Margin="0,0,0,15" />
                                 </Grid>
@@ -391,7 +381,6 @@
                                             Tag="CuttingDepth"
                                             Style="{StaticResource ParameterBox}"
                                             ValueChanged="Parameter_Changed"
-                                            LostFocus="Parameter_LostFocus"
                                             SmallChange="0.1" />
                                         <TextBlock Grid.Column="1" Text="mm" Style="{StaticResource EfMicroMetaStyle}" VerticalAlignment="Bottom" Margin="0,0,0,15" />
                                     </Grid>
@@ -406,7 +395,6 @@
                                             Tag="SafeZ"
                                             Style="{StaticResource ParameterBox}"
                                             ValueChanged="Parameter_Changed"
-                                            LostFocus="Parameter_LostFocus"
                                             SmallChange="1" />
                                         <TextBlock Grid.Column="1" Text="mm" Style="{StaticResource EfMicroMetaStyle}" VerticalAlignment="Bottom" Margin="0,0,0,15" />
                                     </Grid>
@@ -440,7 +428,6 @@
                                         Tag="RampLength"
                                         Style="{StaticResource ParameterBox}"
                                         ValueChanged="Parameter_Changed"
-                                        LostFocus="Parameter_LostFocus"
                                         SmallChange="10" />
                                     <NumberBox
                                         x:Name="RampFeedBox"
@@ -449,7 +436,6 @@
                                         Tag="RampFeed"
                                         Style="{StaticResource ParameterBox}"
                                         ValueChanged="Parameter_Changed"
-                                        LostFocus="Parameter_LostFocus"
                                         SmallChange="100" />
                                 </Grid>
                                 <!-- Z-Depth Engineering Schematic (Endfield Orthogonal Box) -->
@@ -511,7 +497,6 @@
                                         Tag="EdgeAllowance"
                                         Style="{StaticResource ParameterBox}"
                                         ValueChanged="Parameter_Changed"
-                                        LostFocus="Parameter_LostFocus"
                                         SmallChange="0.1" />
                                     <TextBlock Grid.Column="1" Text="mm" Style="{StaticResource EfMicroMetaStyle}" VerticalAlignment="Bottom" Margin="0,0,0,15" />
                                 </Grid>
@@ -571,7 +556,6 @@
                                         Tag="ParkZ"
                                         Style="{StaticResource ParameterBox}"
                                         ValueChanged="Parameter_Changed"
-                                        LostFocus="Parameter_LostFocus"
                                         SmallChange="1" />
                                     <Grid ColumnSpacing="10">
                                         <Grid.ColumnDefinitions>
@@ -584,7 +568,6 @@
                                             Tag="ParkX"
                                             Style="{StaticResource ParameterBox}"
                                             ValueChanged="Parameter_Changed"
-                                            LostFocus="Parameter_LostFocus"
                                             SmallChange="10" />
                                         <NumberBox
                                             x:Name="ParkYBox"
@@ -593,7 +576,6 @@
                                             Tag="ParkY"
                                             Style="{StaticResource ParameterBox}"
                                             ValueChanged="Parameter_Changed"
-                                            LostFocus="Parameter_LostFocus"
                                             SmallChange="10" />
                                     </Grid>
                                 </StackPanel>

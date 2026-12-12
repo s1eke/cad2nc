@@ -75,6 +75,7 @@ internal sealed class WinUiDocumentWorkflowService(
         if (writeLease is null) return false;
 
         var document = Session.Document;
+        var expectedRevision = Session.Revision;
         try
         {
             var directory = nc ? Session.Store.NcDirectory : Session.Store.TaskDirectory;
@@ -99,7 +100,7 @@ internal sealed class WinUiDocumentWorkflowService(
                     if (decision == ContentDialogResult.Secondary) { forcePicker = true; continue; }
                     if (decision != ContentDialogResult.Primary) return false;
                 }
-                if (!ReferenceEquals(document, Session.Document)) return false;
+                if (Gate.IsClosingApproved || !ReferenceEquals(document, Session.Document) || Session.Revision != expectedRevision) return false;
                 if (nc) await Session.ExportNcAsync(path);
                 else await Session.SaveTaskAsync(path);
                 viewModel.ShowNotice(

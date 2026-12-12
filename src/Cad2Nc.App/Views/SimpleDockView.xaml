@@ -405,7 +405,6 @@
                                         IsEnabled="{x:Bind ViewModel.AreParametersEnabled, Mode=OneWay}"
                                         Style="{StaticResource EfSimpleQuickNumberBoxStyle}"
                                         ValueChanged="Parameter_Changed"
-                                        LostFocus="Parameter_LostFocus"
                                         SmallChange="1"
                                         AutomationProperties.AutomationId="SimpleBoardThicknessBox" />
                                     <NumberBox
@@ -416,7 +415,6 @@
                                         IsEnabled="{x:Bind ViewModel.AreParametersEnabled, Mode=OneWay}"
                                         Style="{StaticResource EfSimpleQuickNumberBoxStyle}"
                                         ValueChanged="Parameter_Changed"
-                                        LostFocus="Parameter_LostFocus"
                                         SmallChange="0.1"
                                         AutomationProperties.AutomationId="SimpleCuttingDepthBox" />
                                     <NumberBox
@@ -427,7 +425,6 @@
                                         IsEnabled="{x:Bind ViewModel.AreParametersEnabled, Mode=OneWay}"
                                         Style="{StaticResource EfSimpleQuickNumberBoxStyle}"
                                         ValueChanged="Parameter_Changed"
-                                        LostFocus="Parameter_LostFocus"
                                         SmallChange="0.1"
                                         Minimum="0"
                                         AutomationProperties.AutomationId="SimpleStepDownBox" />
@@ -439,7 +436,6 @@
                                         IsEnabled="{x:Bind ViewModel.AreParametersEnabled, Mode=OneWay}"
                                         Style="{StaticResource EfSimpleQuickNumberBoxStyle}"
                                         ValueChanged="Parameter_Changed"
-                                        LostFocus="Parameter_LostFocus"
                                         SmallChange="0.1"
                                         AutomationProperties.AutomationId="SimpleDiameterBox" />
                                 </Grid>
