@@ -94,19 +94,43 @@ internal static class RouteGeometryHelper
 
     internal static bool TryAdvanceAlongQuantizedRoute(QuantizedRoute quantized, int startVertexIndex,
         double distance, out RoutePosition position, out bool hasEffectiveMovement)
+        => TryAdvance(quantized.Points.AsSpan(), quantized.SegmentLengths.AsSpan(), quantized.Perimeter,
+            startVertexIndex, distance, out position, out hasEffectiveMovement);
+
+    /// <summary>Score a split edge with reusable buffers. The caller validates the winning ring before use.</summary>
+    internal static bool TryAdvanceFromMidpoint(QuantizedRoute route, int edge, Point2 midpoint,
+        double distance, Span<Point2> points, Span<double> lengths, out RoutePosition position, out bool hasMovement)
+    {
+        var count = route.SegmentLengths.Length;
+        var vertices = route.Points.AsSpan(0, count);
+        points[0] = points[count + 1] = midpoint;
+        vertices[(edge + 1)..].CopyTo(points[1..]);
+        vertices[..(edge + 1)].CopyTo(points[(count - edge)..]);
+
+        var original = route.SegmentLengths.AsSpan();
+        lengths[0] = Distance(midpoint, points[1]);
+        original[(edge + 1)..].CopyTo(lengths[1..]);
+        original[..edge].CopyTo(lengths[(count - edge)..]);
+        lengths[count] = Distance(points[count], midpoint);
+
+        // Keep the exact summation order of the rotated ring, including wraparound.
+        var perimeter = 0d;
+        foreach (var length in lengths) perimeter += length;
+        return TryAdvance(points, lengths, perimeter, 0, distance, out position, out hasMovement);
+    }
+
+    private static bool TryAdvance(ReadOnlySpan<Point2> points, ReadOnlySpan<double> lengths, double perimeter,
+        int startVertexIndex, double distance, out RoutePosition position, out bool hasEffectiveMovement)
     {
         position = default;
         hasEffectiveMovement = false;
-        if (!double.IsFinite(distance) || distance < 0 ||
-            quantized.Points.IsDefaultOrEmpty || quantized.SegmentLengths.IsDefaultOrEmpty) return false;
-        var segmentCount = quantized.SegmentLengths.Length;
+        if (!double.IsFinite(distance) || distance < 0 || points.IsEmpty || lengths.IsEmpty) return false;
+        var segmentCount = lengths.Length;
         if ((uint)startVertexIndex >= (uint)segmentCount) return false;
-
-        var perimeter = quantized.Perimeter;
         if (!double.IsFinite(perimeter) || perimeter <= 0) return false;
         var remaining = distance % perimeter;
         var tolerance = Math.Max(1e-12, perimeter * 1e-12);
-        var startPoint = quantized.Points[startVertexIndex];
+        var startPoint = points[startVertexIndex];
         // A complete lap necessarily emitted at least one non-zero segment,
         // even when the final endpoint wraps back to the entry point.
         hasEffectiveMovement = distance > tolerance && distance >= perimeter - tolerance;
@@ -119,12 +143,12 @@ internal static class RouteGeometryHelper
         for (var offset = 0; offset < segmentCount; offset++)
         {
             var edge = (startVertexIndex + offset) % segmentCount;
-            var length = quantized.SegmentLengths[edge];
+            var length = lengths[edge];
             if (remaining <= length + tolerance)
             {
                 var fraction = Math.Clamp(remaining / length, 0, 1);
-                var a = quantized.Points[edge];
-                var b = quantized.Points[edge + 1];
+                var a = points[edge];
+                var b = points[edge + 1];
                 var point = fraction >= 1 - tolerance
                     ? b
                     : Quantize(new Point2(a.X + (b.X - a.X) * fraction,

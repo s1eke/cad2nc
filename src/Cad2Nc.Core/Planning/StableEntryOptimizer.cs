@@ -163,7 +163,9 @@ internal static class StableEntryOptimizer
                 RouteGeometryHelper.Quantize(score)));
         }
 
-        var relativeMidBuffer = new Point2[openCount + 2];
+        var splitPoints = isRamp ? new Point2[openCount + 2] : [];
+        var splitLengths = isRamp ? new double[openCount + 1] : [];
+        List<EntryChoice>? roundedCandidates = null;
         for (var segmentIndex = 0; segmentIndex < openCount; segmentIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -179,62 +181,38 @@ internal static class StableEntryOptimizer
             var collinear = qa.X == qb.X && qm.X == qa.X ||
                 qa.Y == qb.Y && qm.Y == qa.Y ||
                 Math.Abs((qm.X - qa.X) * (qb.Y - qa.Y) - (qm.Y - qa.Y) * (qb.X - qa.X)) <= 1e-12;
-            RouteGeometryHelper.QuantizedRoute midQuantized = default;
-            if (!collinear)
-            {
-                relativeMidBuffer[0] = relMid;
-                for (var offset = 1; offset <= openCount; offset++)
-                    relativeMidBuffer[offset] = relativeBase[(segmentIndex + offset) % openCount];
-                relativeMidBuffer[openCount + 1] = relMid;
-                if (!RouteGeometryHelper.TryQuantizeClosedRoute(relativeMidBuffer, out midQuantized))
-                    continue;
-            }
-            else if (isRamp)
-            {
-                midQuantized = BuildCollinearMidpointQuantizedRoute(baseQuantized, segmentIndex, qm);
-            }
-
             Point2? release = null;
             if (isRamp)
             {
-                if (!RouteGeometryHelper.TryAdvanceAlongQuantizedRoute(midQuantized, 0,
-                        rampLength, out var pos, out var hasMovement) || !hasMovement)
+                if (!RouteGeometryHelper.TryAdvanceFromMidpoint(baseQuantized, segmentIndex, qm, rampLength,
+                        splitPoints, splitLengths, out var pos, out var hasMovement) || !hasMovement)
                     continue;
                 release = ToCadCoordinates(pos.Point, origin);
             }
             var score = EntryScore(midpoint, release, pathIndex, config, references, sheetBoundary, preparedSheet);
             if (!double.IsFinite(score)) continue;
-            Consider(new(midpoint, RouteGeometryHelper.Quantize(midpoint), false, segmentIndex,
-                RouteGeometryHelper.Quantize(score)));
+            var choice = new EntryChoice(midpoint, RouteGeometryHelper.Quantize(midpoint), false, segmentIndex,
+                RouteGeometryHelper.Quantize(score));
+            if (collinear) Consider(choice);
+            else if (best is null || IsBetterEntry(choice, best.Value))
+                (roundedCandidates ??= []).Add(choice);
         }
 
-        return best;
-    }
-
-    private static RouteGeometryHelper.QuantizedRoute BuildCollinearMidpointQuantizedRoute(
-        RouteGeometryHelper.QuantizedRoute baseQuantized, int segmentIndex, Point2 quantizedMidpoint)
-    {
-        var openCount = baseQuantized.SegmentLengths.Length;
-        var points = ImmutableArray.CreateBuilder<Point2>(openCount + 2);
-        var lengths = ImmutableArray.CreateBuilder<double>(openCount + 1);
-        points.Add(quantizedMidpoint);
-        for (var offset = 1; offset <= openCount; offset++)
-            points.Add(baseQuantized.Points[(segmentIndex + offset) % openCount]);
-        points.Add(quantizedMidpoint);
-
-        var firstLen = GeometryMath.Distance(quantizedMidpoint, points[1]);
-        var lastLen = GeometryMath.Distance(points[openCount], quantizedMidpoint);
-        lengths.Add(firstLen);
-        var perimeter = firstLen;
-        for (var offset = 1; offset < openCount; offset++)
+        // Rounding an inserted midpoint can introduce a crossing. Validate candidates in score
+        // order until the first valid ring wins. A rejected candidate never displaces a valid one.
+        if (roundedCandidates is not null)
         {
-            var len = baseQuantized.SegmentLengths[(segmentIndex + offset) % openCount];
-            lengths.Add(len);
-            perimeter += len;
+            roundedCandidates.Sort(static (a, b) => IsBetterEntry(a, b) ? -1 : IsBetterEntry(b, a) ? 1 : 0);
+            foreach (var choice in roundedCandidates)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (best is not null && !IsBetterEntry(choice, best.Value)) break;
+                var relative = new Point2(choice.Point.X - origin.X, choice.Point.Y - origin.Y);
+                var rotated = RotateAtSegmentMidpoint(relativeBase, choice.SegmentIndex, relative);
+                if (RouteGeometryHelper.TryQuantizeClosedRoute(rotated, out _)) return choice;
+            }
         }
-        lengths.Add(lastLen);
-        perimeter += lastLen;
-        return new(points.MoveToImmutable(), lengths.MoveToImmutable(), perimeter);
+        return best;
     }
 
     private static bool IsBetterEntry(EntryChoice candidate, EntryChoice current)
