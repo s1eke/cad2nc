@@ -76,9 +76,9 @@ internal static class TitleBarRegionGeometry
         var safeReserved = double.IsFinite(reservedWidth) ? Math.Max(0, reservedWidth) : 0;
         var titleMinWidth = windowWidth < 580 ? 48d : windowWidth < 900 ? 108d : 250d;
         var available = Math.Max(0, windowWidth - safeReserved - titleMinWidth);
-        var maxWidth = Math.Min(580d, available);
-        var minWidth = Math.Min(110d, maxWidth);
-        return Math.Clamp(available, minWidth, maxWidth);
+        // Leave room for all five commands and the overflow button when the
+        // primary style moves to Export and the Generate caption changes.
+        return Math.Min(660d, available);
     }
 
     private static void Subtract(TitleBarPixelRect region, TitleBarPixelRect button, List<TitleBarPixelRect> result)

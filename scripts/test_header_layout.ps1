@@ -114,6 +114,8 @@ function Invoke-Element($Element) {
     if ($Element.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) { $invoke.Invoke(); return }
     $toggle = $null
     if ($Element.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$toggle)) { $toggle.Toggle(); return }
+    $item = $null
+    if ($Element.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$item)) { $item.Select(); return }
     throw "Control has no supported invoke pattern: $($Element.Current.Name)"
 }
 function Invoke-Id([string]$Id) {
@@ -243,8 +245,7 @@ function Check-CentralResults {
     Check ($strip.Left -ge $afterLeft.Right - 2 * $scale -and $strip.Right -le $afterRight.Left + 2 * $scale) 'The result strip stays between the CAD inspectors'
     $tabs = Bounds 'ResultTabs'
     Check ($tabs.Left -ge $afterLeft.Right - 2 * $scale -and $tabs.Right -le $afterRight.Left + 2 * $scale) 'Expanded result tabs stay between the CAD inspectors'
-    $tab = Find-Name 'NC 代码'; Assert-Owned $tab
-    $tab.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    Invoke-Element (Find-Name 'NC 代码')
     Wait-Until { Is-Visible 'CopyNcButton' } 'NC source tab is ready'
     Invoke-Id 'ExpandResultsButton'
     # Playback is available in the results drawer too. The Fit button belongs only to the canvas.
@@ -377,7 +378,8 @@ try {
     Check (-not (Is-Visible 'ResultsTitle')) '1440 DIP clean success keeps the results drawer collapsed'
     Check ((Find-Id 'GenerateButton').Current.Name -eq '重新生成') 'Successful generation changes the generation command to 重新生成'
     Check ((Find-Id 'OpenResultsButton').Current.IsEnabled) 'Clean success exposes 查看结果 without opening it'
-    Check ((Find-Id 'PrintLabelButton').Current.IsEnabled) 'Fresh valid toolpaths enable motherboard label printing'
+    Wait-Until { (Is-Visible 'PrintLabelButton') -and (Find-Id 'PrintLabelButton').Current.IsEnabled } 'Printing stays on the wide command bar after generation'
+    Check (Is-Visible 'PrintLabelButton') 'Fresh valid toolpaths enable visible motherboard label printing'
     Check (-not (Is-Visible 'StalePlanBadge')) 'A freshly generated plan has no stale badge'
     Capture '1440-light-clean-success-collapsed.png'
     Check-CentralResults

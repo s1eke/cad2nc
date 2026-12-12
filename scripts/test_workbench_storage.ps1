@@ -98,7 +98,9 @@ function Invoke-Element($Element) {
     if ($Element.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) { $invoke.Invoke(); return }
     $toggle = $null
     if ($Element.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$toggle)) { $toggle.Toggle(); return }
-    throw 'Control has no invoke or toggle pattern'
+    $item = $null
+    if ($Element.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$item)) { $item.Select(); return }
+    throw "Unsupported control: $($Element.Current.AutomationId) $($Element.Current.Name)"
 }
 function Invoke-Name([string]$Name, $Root = $script:window) {
     $element = Find-Name $Name $Root
@@ -305,7 +307,8 @@ try {
     $ncTab = Find-Name 'NC 代码'
     if ($null -eq $ncTab -or $ncTab.Current.IsOffscreen) { Invoke-Element (Find-Id 'OpenResultsButton') }
     Wait-Until { $tab = Find-Name 'NC 代码'; $null -ne $tab -and !$tab.Current.IsOffscreen } 'Results drawer opens'
-    (Find-Name 'NC 代码').GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    # In the collapsed strip this is a button. In the open drawer it is a tab.
+    Invoke-Element (Find-Name 'NC 代码')
     Wait-Until { $null -ne (Find-Name '复制机床代码') } 'NC tab selected'
     Invoke-Element (Find-Id 'ExpandResultsButton')
     Wait-Until {
@@ -328,6 +331,7 @@ try {
     Invoke-Element (Find-Id 'ExportButton')
     Wait-Until { $null -ne (Find-Name '文件已存在') } 'NC collision confirmation'
     Invoke-Name '取消'
+    Wait-Until { $null -eq (Find-Name '文件已存在') -and (Find-Id 'ExportButton').Current.IsEnabled } 'Cancellation restores export'
     Assert-Check ((Get-Content -LiteralPath $nc -Raw) -eq 'EXISTING_NC_SENTINEL') 'Cancel preserves an existing NC file'
     Invoke-Element (Find-Id 'ExportButton')
     Wait-Until { $null -ne (Find-Name '文件已存在') } 'NC overwrite confirmation'
@@ -361,6 +365,7 @@ try {
         Wait-Until { $null -ne (Find-Name '文件已存在') } 'Normalized task collision confirmation'
         Assert-Check ($null -ne (Find-Name $normalizedTask)) 'Overwrite confirmation displays the final compound-suffix path'
         Invoke-Name '取消'
+        Wait-Until { $null -eq (Find-Name '文件已存在') -and (Find-Id 'SaveButton').Current.IsEnabled } 'Cancellation restores task actions'
         Assert-Check ((Get-Content -LiteralPath $selectedJson -Raw) -eq 'ORIGINAL_JSON_SENTINEL' -and (Get-Content -LiteralPath $normalizedTask -Raw) -eq 'FINAL_TASK_SENTINEL') 'Cancel preserves both the chosen JSON and normalized task destination'
         Invoke-Command '加工任务另存为…'
         Fill-NativePicker $selectedJson

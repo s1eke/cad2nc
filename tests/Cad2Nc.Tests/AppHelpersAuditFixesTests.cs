@@ -66,7 +66,7 @@ public sealed class AppHelpersAuditFixesTests
     }
 
     [Theory]
-    [InlineData(1440, 172, 580)]
+    [InlineData(1440, 172, 660)]
     [InlineData(960, 172, 538)]
     [InlineData(700, 172, 420)]
     [InlineData(480, 172, 260)]
