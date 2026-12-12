@@ -55,7 +55,7 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
     private ConversionConfig config;
     private WorkpieceSetup workpiece = new();
     private ViewState view;
-    private string? nc;
+    private NcProgramResult? nc;
     private BatchNcGenerationResult? batchResult;
     private bool batchResultCurrent;
     private BatchNcProgram? selectedBatchProgram;
@@ -99,9 +99,8 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
     public string SourcePath => NcDocument?.SourcePath ?? Document?.SourcePath ?? "";
     public string FileName => string.IsNullOrEmpty(SourcePath) ? "未打开文件" : Path.GetFileName(SourcePath);
 
-    // Keep generated LNC text safe to paste into a controller as well as safe
-    // to export. Memoized in InputValidationTracker until NC or Config changes.
-    public string NcCode => validation.GetFormattedNcCode(NcDocument, selectedBatchProgram, nc, Config);
+    public NcProgramResult? CurrentProgram => selectedBatchProgram?.Result ?? nc;
+    public string NcCode => NcDocument?.Code ?? CurrentProgram?.MachineCode ?? "";
 
     public long Revision => revision;
     public GenerationOutcome GenerationOutcome
@@ -160,7 +159,6 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
             validation.ClearManualOriginDrafts();
         config = value;
         validation.InvalidateValidationCache();
-        validation.InvalidateNcCodeCache();
         Store.LastConfig = value;
         EnsureSheetSetup(changedOrigin);
         OnPropertyChanged(nameof(Config));
@@ -246,7 +244,6 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         var changedOrigin = config.OriginMode != value.OriginMode;
         config = value;
         validation.InvalidateValidationCache();
-        validation.InvalidateNcCodeCache();
         Store.LastConfig = value;
         EnsureSheetSetup(changedOrigin);
         var previousRevision = revision;
@@ -315,7 +312,6 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
             config = snapshot.Config;
             workpiece = snapshot.Workpiece;
             validation.Restore(snapshot.InputErrors, snapshot.RejectedNumbers);
-            validation.InvalidateNcCodeCache();
             foreach (var row in Contours)
                 if (snapshot.Selection.TryGetValue(row.Id, out var selection))
                 {
@@ -379,11 +375,11 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         nc = null;
         batchResultCurrent = false;
         selectedBatchProgram = null;
-        validation.InvalidateNcCodeCache();
         NcLines = Array.Empty<string>();
         PlaybackError = null;
         Playback.Clear();
         OnPropertyChanged(nameof(PlaybackError));
+        OnPropertyChanged(nameof(CurrentProgram));
         OnPropertyChanged(nameof(NcCode));
         OnPropertyChanged(nameof(NcLines));
         OnPropertyChanged(nameof(SelectedBatchProgram));
@@ -521,7 +517,6 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
             NcDocument = document;
             NcLines = document.Lines;
             PlaybackError = document.PlaybackError;
-            validation.InvalidateNcCodeCache();
             if (document.Program is not null) Playback.Load(document.Program);
             view = (Store.LastView with { HasViewport = false, Theme = Store.Theme }).Sanitize();
             Store.LastView = view;
@@ -610,8 +605,7 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
             batchResult = null;
             batchResultCurrent = false;
             Plan = output.Plan;
-            nc = output.RawCode;
-            validation.InvalidateNcCodeCache();
+            nc = output;
             NcLines = output.Lines;
             PlaybackError = null;
             Playback.Load(output.Playback);
@@ -625,6 +619,7 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
             Status = "刀路已生成，可预览、播放、复制和保存 NC";
             OnPropertyChanged(nameof(Plan));
             OnPropertyChanged(nameof(NcLines));
+            OnPropertyChanged(nameof(CurrentProgram));
             OnPropertyChanged(nameof(NcCode));
             NotifyAvailability();
         }
@@ -744,7 +739,7 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         NotifyAvailability();
         try
         {
-            await MachiningCoordinator.WriteSingleNcAsync(path, plan);
+            await MachiningCoordinator.WriteSingleNcAsync(path, nc!);
             if (ReferenceEquals(Document, document) && revision == expectedRevision)
                 Status = $"已导出 {Path.GetFileName(path)}";
         }
@@ -904,8 +899,7 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         if (ReferenceEquals(selectedBatchProgram, selected)) return;
         Playback.Pause();
         selectedBatchProgram = selected;
-        validation.InvalidateNcCodeCache();
-        NcLines = selected is null ? Array.Empty<string>() : MachiningCoordinator.SplitLines(selected.Code);
+        NcLines = selected is null ? Array.Empty<string>() : selected.Result.Lines;
         PlaybackError = null;
         if (selected is null) Playback.Clear();
         else Playback.Load(selected.Playback);
@@ -913,6 +907,7 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SelectedBatchProgram));
         OnPropertyChanged(nameof(SelectedBatchSheetId));
         OnPropertyChanged(nameof(NcLines));
+        OnPropertyChanged(nameof(CurrentProgram));
         OnPropertyChanged(nameof(NcCode));
         OnPropertyChanged(nameof(PlaybackError));
         NotifyAvailability();
@@ -923,7 +918,6 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         batchResult = batch;
         batchResultCurrent = true;
         Plan = null;
-        validation.InvalidateNcCodeCache();
         Diagnostics.Clear();
         foreach (var diagnostic in Document!.Diagnostics.Concat(batch.Diagnostics).Concat(taskDiagnostics).Distinct())
             Diagnostics.Add(diagnostic);
@@ -932,6 +926,7 @@ public sealed partial class WorkbenchSession : ObservableObject, IDisposable
         OnPropertyChanged(nameof(BatchResult));
         OnPropertyChanged(nameof(IsBatchMode));
         OnPropertyChanged(nameof(Plan));
+        OnPropertyChanged(nameof(CurrentProgram));
         OnPropertyChanged(nameof(NcCode));
         NotifyAvailability();
     }

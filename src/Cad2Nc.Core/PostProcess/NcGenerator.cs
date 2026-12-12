@@ -37,6 +37,15 @@ public static class NcGenerator
             .GenerateProgram(plan, effectiveConfig, programNumber, windowsLineEndings);
     }
 
+    /// <summary>Build and validate the shared single-board, split-board and CLI result.</summary>
+    public static NcProgramResult GenerateResult(ToolpathPlan plan, CancellationToken cancellationToken = default, int programNumber = 1)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        cancellationToken.ThrowIfCancellationRequested();
+        var emitted = GenerateProgram(plan, programNumber: programNumber);
+        return new NcProgramResult(plan, emitted, cancellationToken);
+    }
+
     /// <summary>Returns the configured stock-aware depth levels followed by the exact final depth.</summary>
     public static IReadOnlyList<double> DepthPasses(ConversionConfig config) =>
         NcProgramPreparation.DepthPasses(config);
@@ -55,9 +64,10 @@ public static class NcGenerator
         var effectiveConfig = config ?? plan.Config;
         ArgumentNullException.ThrowIfNull(effectiveConfig);
         effectiveConfig.Validate();
-        var generated = NcPostProcessorFactory.Create(effectiveConfig.Machine.Profile)
-            .GenerateProgram(plan, effectiveConfig, programNumber, windowsLineEndings: true);
-        return AtomicFile.WriteText(target, generated.MachineCode, StrictAscii);
+        if (effectiveConfig != plan.Config)
+            throw new ArgumentException("刀路使用了与规划不同的加工参数，请重新生成刀路。", nameof(config));
+        var result = GenerateResult(plan, programNumber: programNumber);
+        return AtomicFile.WriteText(target, result.MachineCode, StrictAscii);
     }
 
     internal static string WriteValidated(string path, ToolpathPlan plan, string code, ConversionConfig? config = null)

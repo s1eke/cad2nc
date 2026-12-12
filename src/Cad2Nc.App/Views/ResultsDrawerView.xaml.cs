@@ -239,12 +239,8 @@ public sealed partial class ResultsDrawerView : UserControl
     private void NcLine_Click(object sender, ItemClickEventArgs e)
     {
         if (_viewModel is null || !_viewModel.Session.CanPlay || e.ClickedItem is not NcPreviewRow row ||
-            _viewModel.Playback.Program is not { } program) return;
-        _viewModel.Playback.Pause();
-        var motion = program.Motions.FirstOrDefault(m => m.LineIndex >= row.LineNumber - 1);
-        var seconds = motion?.StartSeconds ?? program.DurationSeconds;
-        _viewModel.Playback.Seek(program.DurationSeconds <= 0 ? 0 : seconds / program.DurationSeconds);
-        UpdatePlaybackSliderAndHighlight();
+            _viewModel.Playback.Program is null) return;
+        _viewModel.Playback.SeekToLine(row.LineNumber - 1);
     }
 
     private void CopyNc_Click(object sender, RoutedEventArgs e)

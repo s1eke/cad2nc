@@ -273,14 +273,14 @@
                                     Padding="8,4">
                                     <Grid>
                                         <TextBlock
-                                            Text="// G-CODE STREAM"
+                                            Text="{x:Bind ViewModel.NcSourceLabel, Mode=OneWay}"
                                             Style="{StaticResource EfEyebrowStyle}"
                                             Foreground="#9AA0AA"
                                             VerticalAlignment="Center" />
                                         <Button
                                             x:Name="CopyNcButton"
                                             HorizontalAlignment="Right"
-                                            Content="复制全部"
+                                            Content="{x:Bind ViewModel.CopySourceLabel, Mode=OneWay}"
                                             IsEnabled="{x:Bind ViewModel.CanCopyNc, Mode=OneWay}"
                                             Click="CopyNc_Click"
                                             Style="{StaticResource CanvasToolbarButtonStyle}" />

@@ -115,6 +115,49 @@ public sealed class SessionTests : IDisposable
         Assert.Contains(session.InspectionItems, item => item.Id == "review.controller");
     }
 
+    [Theory]
+    [InlineData(MachineProfile.LncRouter)]
+    [InlineData(MachineProfile.LegacyFanuc)]
+    public async Task EachBoardOwnsMatchingPreviewMotionAndExportLines(MachineProfile profile)
+    {
+        using var session = Session(FourBoardDocument());
+        await session.LoadCadAsync("four-board.dxf");
+        session.ApplyPreset(ConfigurationDefaults.ForProfile(profile));
+        await session.GenerateAsync();
+        var files = await session.ExportBatchNcAsync(directory);
+        var programs = session.BatchResult!.Programs;
+        Assert.Equal(programs.Length, files.Length);
+        foreach (var board in programs.Reverse().Append(programs[0]))
+        {
+            session.SelectBatchProgram(board.SheetContourId);
+            Assert.Same(board.Result, session.CurrentProgram);
+            Assert.Same(board.Result.Lines, session.NcLines);
+            Assert.Equal(board.Plan.Fingerprint, board.Result.Fingerprint);
+            Assert.Equal(session.Revision, board.Result.Revision);
+            var code = session.NcCode;
+            Assert.Equal(System.Text.Encoding.ASCII.GetBytes(code),
+                File.ReadAllBytes(Path.Combine(directory, board.SuggestedFileName)));
+            var machine = code.Split('\n');
+            var parsed = NcPlaybackParser.ParseGenerated(board.Code, board.Plan.Config);
+            var player = session.Playback;
+            Assert.Equal(parsed.Motions.Length, board.Result.MachineLineIndices.Length);
+            for (var i = 0; i < parsed.Motions.Length; i++)
+            {
+                var line = parsed.Motions[i].LineIndex;
+                Assert.Equal(line, player.Program!.Motions[i].LineIndex);
+                player.SeekToLine(line);
+                Assert.Equal(i, player.Frame!.MotionIndex);
+                Assert.Equal(session.NcLines[line], machine[board.Result.MachineLineIndices[i]].TrimEnd('\r'));
+            }
+            player.SeekToLine(0);
+            Assert.Equal(0, player.Frame!.MotionIndex);
+            player.SeekToLine(session.NcLines.Count - 1);
+            Assert.Equal(player.Program!.DurationSeconds, player.PositionSeconds);
+        }
+        session.SelectBatchProgram(null);
+        Assert.Null(session.CurrentProgram);
+    }
+
     [Fact]
     public async Task MultipleMotherboardsCanSelectAndPlayAnIndependentProgram()
     {

@@ -50,6 +50,23 @@ public sealed class NcPlaybackController : ObservableObject
         SetPosition(Math.Clamp(progress, 0, 1) * (Program?.DurationSeconds ?? 0));
     }
 
+    public void SeekToLine(int lineIndex)
+    {
+        if (Program is null) return;
+        Pause();
+        var index = Program.FindMotionByLine(lineIndex);
+        if (index == Program.Motions.Length)
+        {
+            SetPosition(Program.DurationSeconds);
+            return;
+        }
+        // Keep the exact selected row even at a repeated, zero-duration position.
+        var motion = Program.Motions[index];
+        PositionSeconds = motion.StartSeconds;
+        Frame = new NcPlaybackFrame(motion.Start, index, 0, motion);
+        NotifyPosition();
+    }
+
     public void SetSpeed(double multiplier)
     {
         if (!double.IsFinite(multiplier) || multiplier < .25 || multiplier > 10) throw new ArgumentOutOfRangeException(nameof(multiplier), "播放速度应在 0.25 至 10 倍之间。");

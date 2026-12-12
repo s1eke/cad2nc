@@ -218,6 +218,8 @@ public sealed partial class WorkbenchViewModel
     public string ContourListCountText => returnedFromToolpathOrder
         ? "刀路待更新 │ 已返回全部轮廓"
         : $"显示 {FilteredContours.Count} / {TotalContourCount} │ 勾选参与加工";
+    public string NcSourceLabel => IsNcDocument ? "NC 原文 · 只读" : "NC 预览 · 含注释";
+    public string CopySourceLabel => IsNcDocument ? "复制原文" : "复制机床代码";
     public string DepthFieldLabel => Config.Machining.ZReference == ZReference.WorkpieceBottom
         ? "最终 Z · 板底零点 (mm)" : "最终 Z · 板面零点 (mm)";
     public bool HasContourFilter => ShowToolpathOrder || !string.IsNullOrWhiteSpace(ContourSearchText)
@@ -594,7 +596,7 @@ public sealed partial class WorkbenchViewModel
             nameof(PlungeFeedHeader), nameof(MultiBoardModeText), nameof(DepthSummaryText),
             nameof(SafeDepthLabelText), nameof(SurfaceDepthLabelText), nameof(TargetDepthLabelText),
             nameof(IsAllContoursMode), nameof(CanShowToolpathOrder), nameof(ToolpathOrderTooltip),
-            nameof(SimpleFileHeading), nameof(DepthFieldLabel), nameof(ShowSimpleContourToggle),
+            nameof(SimpleFileHeading), nameof(DepthFieldLabel), nameof(NcSourceLabel), nameof(CopySourceLabel), nameof(ShowSimpleContourToggle),
             nameof(ShowSimpleContourPicker), nameof(SimpleContourToggleArrow), nameof(SimpleParamDigest),
             nameof(SimpleResultStatusText), nameof(SimpleHeroActionLabel), nameof(SimpleHeroActionEnabled),
             nameof(ShowSimpleRegenerate), nameof(SimplePreviewNcLabel),

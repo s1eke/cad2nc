@@ -1,35 +1,23 @@
 using System.Collections.Immutable;
-using System.Text;
 using Cad2Nc.Core;
 
 namespace Cad2Nc.Application;
 
-/// <summary>Validated single-board machining generation output ready for preview, playback, and export.</summary>
-public sealed record SingleMachiningOutput(
-    ToolpathPlan Plan,
-    string RawCode,
-    string MachineCode,
-    string[] Lines,
-    NcPlaybackProgram Playback);
-
 /// <summary>Unifies single-board, multi-board batch, and CLI toolpath generation and NC export.</summary>
 public sealed class MachiningCoordinator
 {
-    private static readonly Encoding AsciiStrict =
-        Encoding.GetEncoding("us-ascii", EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
-
     private readonly Func<PlanningRequest, CancellationToken, Task<ToolpathPlan>> planner;
-    private readonly Func<string, ConversionConfig, NcPlaybackProgram> generatedParser;
+    private readonly Func<string, ConversionConfig, NcPlaybackProgram>? additionalValidation;
 
     public MachiningCoordinator(
         Func<PlanningRequest, CancellationToken, Task<ToolpathPlan>>? planner = null,
         Func<string, ConversionConfig, NcPlaybackProgram>? generatedParser = null)
     {
         this.planner = planner ?? ((request, token) => Task.Run(() => ToolpathPlanner.Generate(request, token), token));
-        this.generatedParser = generatedParser ?? NcPlaybackParser.ParseGenerated;
+        additionalValidation = generatedParser;
     }
 
-    public async Task<SingleMachiningOutput> GenerateSingleAsync(
+    public async Task<NcProgramResult> GenerateSingleAsync(
         PlanningRequest request,
         CancellationToken cancellationToken = default,
         Func<bool>? isStillCurrent = null)
@@ -45,19 +33,10 @@ public sealed class MachiningCoordinator
         if (plan.Toolpaths.IsEmpty)
             throw new ToolpathGenerationException("没有生成可加工的刀路");
 
-        return await Task.Run(() =>
-        {
-            var rawCode = NcGenerator.Generate(plan);
-            cancellationToken.ThrowIfCancellationRequested();
-            // Generated NC must pass strict validation before any code becomes exportable.
-            var playback = generatedParser(rawCode, request.Config);
-            var machineCode = NcGenerator.FormatForMachine(rawCode, request.Config, windowsLineEndings: true);
-            var lines = SplitLines(rawCode);
-            return new SingleMachiningOutput(plan, rawCode, machineCode, lines, playback);
-        }, cancellationToken);
+        return await Task.Run(() => BuildResult(plan, cancellationToken), cancellationToken);
     }
 
-    public SingleMachiningOutput GenerateSingleSync(PlanningRequest request)
+    public NcProgramResult GenerateSingleSync(PlanningRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
         var plan = ToolpathPlanner.Generate(request);
@@ -67,10 +46,15 @@ public sealed class MachiningCoordinator
         if (plan.Toolpaths.IsEmpty)
             throw new InvalidOperationException("没有生成可加工的刀路");
 
-        var rawCode = NcGenerator.Generate(plan, request.Config);
-        var playback = generatedParser(rawCode, request.Config);
-        var machineCode = NcGenerator.FormatForMachine(rawCode, request.Config, windowsLineEndings: true);
-        return new SingleMachiningOutput(plan, rawCode, machineCode, SplitLines(rawCode), playback);
+        return BuildResult(plan, CancellationToken.None);
+    }
+
+    private NcProgramResult BuildResult(ToolpathPlan plan, CancellationToken cancellationToken)
+    {
+        var result = NcGenerator.GenerateResult(plan, cancellationToken);
+        additionalValidation?.Invoke(result.Code, plan.Config);
+        cancellationToken.ThrowIfCancellationRequested();
+        return result;
     }
 
     public Task<BatchNcGenerationResult> GenerateBatchAsync(
@@ -106,19 +90,8 @@ public sealed class MachiningCoordinator
         return (message, batchErrors);
     }
 
-    public static Task WriteSingleNcAsync(string path, ToolpathPlan plan, CancellationToken cancellationToken = default)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        ArgumentNullException.ThrowIfNull(plan);
-        return Task.Run(() => NcGenerator.Write(path, plan), cancellationToken);
-    }
-
-    public static void WriteFormattedNc(string path, string machineCode)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        ArgumentNullException.ThrowIfNull(machineCode);
-        AtomicFile.WriteText(path, machineCode, AsciiStrict);
-    }
+    public static Task WriteSingleNcAsync(string path, NcProgramResult result, CancellationToken cancellationToken = default) =>
+        Task.Run(() => result.Write(path), cancellationToken);
 
     public static Task<ImmutableArray<string>> WriteBatchNcAsync(
         string directory,
@@ -128,14 +101,5 @@ public sealed class MachiningCoordinator
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         ArgumentNullException.ThrowIfNull(result);
         return Task.Run(() => BatchNcGenerator.Write(directory, result), cancellationToken);
-    }
-
-    public static string[] SplitLines(string code)
-    {
-        if (string.IsNullOrEmpty(code)) return Array.Empty<string>();
-        var raw = code.Split('\n');
-        for (var i = 0; i < raw.Length; i++)
-            raw[i] = raw[i].TrimEnd('\r');
-        return raw;
     }
 }

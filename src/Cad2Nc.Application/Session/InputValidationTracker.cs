@@ -6,7 +6,7 @@ namespace Cad2Nc.Application;
 
 /// <summary>
 /// Manages draft input validation errors, rejected numeric entries, and memoized session projections
-/// (validation errors, sheet candidates, and machine-formatted NC code).
+/// (validation errors and sheet candidates).
 /// </summary>
 public sealed class InputValidationTracker
 {
@@ -21,9 +21,6 @@ public sealed class InputValidationTracker
     private bool validationCacheValid;
     private IReadOnlyDictionary<string, string> cachedValidationErrors =
         new ReadOnlyDictionary<string, string>(new Dictionary<string, string>(StringComparer.Ordinal));
-
-    private bool ncCodeCacheValid;
-    private string cachedNcCode = "";
 
     public IReadOnlyList<Contour> GetSheetCandidates(CadDocument? document)
     {
@@ -70,34 +67,13 @@ public sealed class InputValidationTracker
         return cachedValidationErrors;
     }
 
-    public string GetFormattedNcCode(
-        NcDocument? ncDocument,
-        BatchNcProgram? selectedBatchProgram,
-        string? rawNc,
-        ConversionConfig config)
-    {
-        if (ncCodeCacheValid)
-            return cachedNcCode;
-
-        cachedNcCode = ncDocument?.Code ?? (selectedBatchProgram is { } batch
-            ? NcGenerator.FormatForMachine(batch.Code, config, windowsLineEndings: true)
-            : rawNc is { } generated
-                ? NcGenerator.FormatForMachine(generated, config, windowsLineEndings: true)
-                : "");
-        ncCodeCacheValid = true;
-        return cachedNcCode;
-    }
-
     public void InvalidateValidationCache() => validationCacheValid = false;
-
-    public void InvalidateNcCodeCache() => ncCodeCacheValid = false;
 
     public void InvalidateDocumentCaches()
     {
         sheetCandidatesDocument = null;
         cachedSheetCandidates = Array.Empty<Contour>();
         validationCacheValid = false;
-        ncCodeCacheValid = false;
     }
 
     public bool TryGetRejectedNumber(string field, out double value) =>

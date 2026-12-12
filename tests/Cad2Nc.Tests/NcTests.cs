@@ -248,6 +248,19 @@ public sealed class NcTests
     }
 
     [Fact]
+    public void ValidationFailsIfAnyControllerBlockOrMotionIsChanged()
+    {
+        var plan = Plan(new ConversionConfig());
+        var emitted = NcGenerator.GenerateProgram(plan);
+        var badBlock = emitted with { MachineCode = emitted.MachineCode.Replace("G54", "G55") };
+        Assert.Throws<InvalidDataException>(() => new NcProgramResult(plan, badBlock, default));
+        var motion = emitted.Playback.Motions[0];
+        var corrupt = new NcPlaybackProgram(emitted.Playback.Motions.SetItem(0, motion with { LineIndex = 0 }),
+            emitted.Playback.InitialPosition);
+        Assert.Throws<InvalidDataException>(() => new NcProgramResult(plan, emitted with { Playback = corrupt }, default));
+    }
+
+    [Fact]
     public void LncPostProcessorGenerateProgramEmitsCommentFreeMachineCodeAndDirectPlayback()
     {
         var config = ConfigurationDefaults.Lnc() with

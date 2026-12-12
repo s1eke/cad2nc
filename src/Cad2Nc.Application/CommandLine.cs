@@ -191,7 +191,7 @@ public static class CommandLine
             {
                 var request = new PlanningRequest(result.Document, config, selection, Workpiece: workpiece);
                 var single = coordinator.GenerateSingleSync(request);
-                MachiningCoordinator.WriteFormattedNc(target, single.MachineCode);
+                single.Write(target);
                 payload = BuildSingleSummaryPayload(
                     source,
                     target,

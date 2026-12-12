@@ -7,10 +7,11 @@ namespace Cad2Nc.Core;
 public sealed record BatchNcProgram(
     string SheetContourId,
     string SuggestedFileName,
-    ToolpathPlan Plan,
-    string Code,
-    NcPlaybackProgram Playback)
+    NcProgramResult Result)
 {
+    public ToolpathPlan Plan => Result.Plan;
+    public string Code { get; init; } = Result.Code;
+    public NcPlaybackProgram Playback => Result.Playback;
     public int RouteCount => Plan.Toolpaths.Length;
 }
 
@@ -152,9 +153,9 @@ public static class BatchNcGenerator
                 }
                 foreach (var diagnostic in plan.Diagnostics.Where(d => d.Severity != DiagnosticSeverity.Error))
                     AddUniqueDiagnostic(diagnostic);
-                var generated = NcGenerator.GenerateProgram(plan, config);
+                var generated = NcGenerator.GenerateResult(plan, cancellationToken);
                 var index = programs.Count + 1;
-                programs.Add(new(sheet.Id, $"{stem}_{index:00}.nc", plan, generated.Code, generated.Playback));
+                programs.Add(new(sheet.Id, $"{stem}_{index:00}.nc", generated));
             }
             catch (ToolpathGenerationException error)
             {
@@ -209,7 +210,12 @@ public static class BatchNcGenerator
             var target = NcGenerator.ValidateOutputPath(candidatePath, program.Plan);
             if (!seenTargets.Add(target))
                 throw new InvalidOperationException($"批量输出存在重复的目标文件：{Path.GetFileName(target)}。");
-            var formatted = NcGenerator.FormatForMachine(program.Code, program.Plan.Config, windowsLineEndings: true);
+            if (program.Code != program.Result.Code)
+            {
+                NcGenerator.StrictAscii.GetByteCount(program.Code);
+                throw new InvalidDataException("预览内容已被修改，请重新生成批量程序。");
+            }
+            var formatted = program.Result.MachineCode;
             var targetDir = Path.GetDirectoryName(target);
             if (string.IsNullOrEmpty(targetDir))
                 throw new ArgumentException("目标文件路径不能是根目录。", nameof(directory));

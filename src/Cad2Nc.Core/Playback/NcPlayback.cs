@@ -102,6 +102,20 @@ public sealed class NcPlaybackProgram
         if (double.IsFinite(minX)) Bounds = new(minX, minY, maxX, maxY, minZ, maxZ);
     }
 
+    /// <summary>Return the first motion on or after the selected source row, or the end sentinel.</summary>
+    public int FindMotionByLine(int lineIndex)
+    {
+        var low = 0;
+        var high = Motions.Length;
+        while (low < high)
+        {
+            var middle = low + (high - low) / 2;
+            if (Motions[middle].LineIndex < lineIndex) low = middle + 1;
+            else high = middle;
+        }
+        return low;
+    }
+
     public NcPlaybackFrame? Sample(double seconds)
     {
         if (!double.IsFinite(seconds)) throw new ArgumentOutOfRangeException(nameof(seconds));
@@ -137,11 +151,14 @@ public static partial class NcPlaybackParser
     public static NcPlaybackProgram Parse(string code) => ParseCore(code, false, CancellationToken.None, null);
 
     /// <summary>Strict generated-program parsing with only the configured terminal controller trailer enabled.</summary>
-    public static NcPlaybackProgram ParseGenerated(string code, ConversionConfig config)
+    public static NcPlaybackProgram ParseGenerated(string code, ConversionConfig config) =>
+        ParseGenerated(code, config, CancellationToken.None);
+
+    internal static NcPlaybackProgram ParseGenerated(string code, ConversionConfig config, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(config);
         config.Validate();
-        return ParseCore(code, false, CancellationToken.None, null, config.Machine.EmitM17);
+        return ParseCore(code, false, token, null, config.Machine.EmitM17);
     }
 
     internal static NcPlaybackProgram ParseExternal(string code, CancellationToken token, List<NcNotice> notices)
